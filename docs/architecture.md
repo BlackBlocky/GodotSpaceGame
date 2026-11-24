@@ -30,6 +30,8 @@ Godot presentation
 
 Use a reusable tagged command buffer as the planned mutation boundary: Godot supplies ordered commands (including object-local acceleration), Orbitum validates and processes them sequentially before page-parallel physics, then publishes results. See [Orbitum command architecture](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer).
 
+The chosen scheduling model is a dedicated Orbitum owner thread that waits for external fixed-step requests (initially Godot's physics callback). Requests carry owned command batches and enter a bounded queue; rendering does not block on routine completion. Godot consumes timestamped snapshots and interpolates presentation independently. A headless host or independent clock can replace Godot as the requester. See [thread scheduling and snapshots](orbitum/architecture.md#planned-externally-clocked-simulation-thread) for ownership, backpressure and overload policy.
+
 Define one authority per physical state; avoid double integration when local physics feeds impulses back into the simulation. Multiplayer should eventually preserve this boundary: Orbitum replicates physical state, Godot replicates gameplay state, with shared object IDs. Start with a single authoritative host; see [networking](networking.md).
 
 ## Coordinates and time
@@ -41,7 +43,7 @@ Expose nearby/far queries. The planned hybrid physics model uses Dynamic Mode (f
 ## Next work
 
 1. Delayed page cleanup, lifecycle tests and storage invariants.
-2. Basic tagged command buffer, sequential fixed-step constant-acceleration movement and Godot visualization without gravity.
+2. Basic tagged command buffer, dedicated externally clocked simulation thread, bounded request handoff, sequential fixed-step movement and interpolated Godot visualization without gravity.
 3. Page-parallel physics, gravity and full Velocity Verlet, Keplerian propagation, rotation/relative output and local physics bridge; build a playable local scenario incrementally.
 4. Save/load and multiplayer prototype, followed by profiling-led improvements.
 

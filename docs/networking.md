@@ -8,7 +8,7 @@ The intended hybrid design gives the authoritative Orbitum host responsibility f
 
 ## Initial topology
 
-A session host is authoritative. Clients submit commands and receive snapshots/events. Use a transport abstraction rather than embedding socket details in gameplay logic.
+A session host is authoritative. Clients submit commands and receive snapshots/events. The host drives the [externally triggered Orbitum thread](orbitum/architecture.md#planned-externally-clocked-simulation-thread) at a configured fixed simulation rate; Godot or a headless scheduler can act as the clock. Network snapshot rates need not equal physics TPS, and clients do not trigger authoritative ticks individually. Use a transport abstraction rather than embedding socket details in gameplay logic.
 
 The planned [tagged simulation command buffer](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer) is a host-internal batch representation, not a network wire format. Serialize command tags, stable IDs, tick/sequence metadata and actual typed payload fields explicitly. Validate permission, target, ordering and values before adding requests to the host's sequential command phase. Privileged commands such as Teleport, SpawnObject or SetOrbit are not automatically allowed for clients.
 

@@ -15,6 +15,8 @@ Physics design update (2026-11-24): partial review at source head e3c752d092e0be
 
 Command architecture update (2026-11-24): partial review at source head e9bf5deb96e52a9fc19ac267ee8d4978a21fdf56; reviewed relevant Orbitum storage, architecture, physics, networking and roadmap. Comparison against the global checkpoint contained documentation-only changes. Global checkpoint retained; no build, tests or benchmarks performed.
 
+Thread scheduling design update (2026-11-24): partial review at source head aa0d90f3359b6a72896915f123d229998cbef276; reviewed relevant simulation source, Godot bridge/configuration, command architecture, physics, networking and roadmap. Comparison against the global checkpoint contained documentation-only changes. Global checkpoint retained; no build, tests or benchmarks performed.
+
 ## Incremental update procedure
 
 1. Resolve the requested branch (default: main) to an immutable head SHA before reading. Read this runbook and existing relevant documentation.

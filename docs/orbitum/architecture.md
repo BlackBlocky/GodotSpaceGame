@@ -94,7 +94,7 @@ A TODO is placed at the current release site. This change is not implemented by 
 
 ## Planned: tagged simulation commands and command buffer
 
-The public simulation boundary should accept a batch of commands at the start of each physics tick. Godot, tests and eventually the authoritative multiplayer host supply inputs; Orbitum owns state mutation and returns published results. Keep the existing lifecycle and mutable-ref APIs as internal/bootstrap mechanisms until a safe public command/query boundary is implemented. Do not expose recyclable slot indices as object identities.
+The public simulation boundary should accept an ordered batch of commands with each external tick request; the owner consumes it at the start of that physics tick. Godot, tests and eventually the authoritative multiplayer host supply inputs; Orbitum owns state mutation and returns published results. Keep the existing lifecycle and mutable-ref APIs as internal/bootstrap mechanisms until a safe public command/query boundary is implemented. Do not expose recyclable slot indices as object identities.
 
 ### Representation and extensibility
 
@@ -150,7 +150,7 @@ public void SetOrbit(ulong id, OrbitPayload orbit)
 }
 ~~~
 
-Dispatch with a switch on Type; validate the payload index against the matching list before accessing it. Typed public helper methods construct valid entries and hide internal storage and payload indices. Store commands in insertion order. The lists can grow without invalidating logical indices, provided entries are not reordered or removed independently. Clear all lists together after the synchronous tick has returned and readers have finished; retain capacity for reuse. No allocation-free guarantee is made until measured (growth, logging and other work can allocate). Do not retain a payload index outside its buffer/batch or store it as persistent object state. No concurrent edits to a submitted buffer; a producer must wait or use a separately owned buffer.
+Dispatch with a switch on Type; validate the payload index against the matching list before accessing it. Typed public helper methods construct valid entries and hide internal storage and payload indices. Store commands in insertion order. The lists can grow without invalidating logical indices, provided entries are not reordered or removed independently. Clear all lists together only after ownership has been returned by the simulation worker (or after a synchronous test step has returned) and readers have finished; retain capacity for reuse. No allocation-free guarantee is made until measured (growth, logging and other work can allocate). Do not retain a payload index outside its buffer/batch or store it as persistent object state. No concurrent edits to a submitted buffer; a producer must wait or use a separately owned buffer.
 
 ### Public API and tick semantics
 
@@ -159,8 +159,10 @@ Dispatch with a switch on Type; validate the payload index against the matching 
 commands.Accelerate(50, localAcceleration);
 commands.Teleport(72, worldPosition);
 commands.SetVelocity(72, worldVelocity);
-simulation.PhysicsTick(dt, commands);
-commands.Clear();
+// On success ownership transfers; on failure the caller retains the batch.
+if (simulation.TryRequestTick(commands))
+    commands = AcquireWritableBuffer();
+// Otherwise retain pending commands and handle backpressure.
 ~~~
 
 - Commands are consumed in insertion order by the single simulation owner before any physics workers start. Do not parallelize command processing initially: commands may target the same object, and spawn/remove operations change the dictionary, pages and recycling queue.
@@ -175,12 +177,70 @@ For C commands, routing costs average O(C) for existing-object lookups plus the 
 
 ### Incremental implementation and verification
 
-1. Add basic tagged commands and reusable buffer, with single-threaded dispatch and object-local acceleration. Implement the sequential fixed-step movement test without gravity: position += velocity * dt + acceleration * (0.5 * dt²); velocity += acceleration * dt. This is the constant-acceleration specialization of Velocity Verlet.
-2. Render moving objects in Godot (e.g. a test population of 1,000 objects), using Orbitum as the authority. Verify known trajectories, constant velocity after commands stop, multiple acceleration commands, rotated local axes, invalid/removed IDs, ordering and slot reuse. Add a fixed simulation clock and page-parallel execution once sequential correctness is established.
+1. Add basic tagged commands, reusable buffers and an externally triggered owner thread, with single-threaded dispatch and object-local acceleration. Implement the sequential fixed-step movement test without gravity: position += velocity * dt + acceleration * (0.5 * dt²); velocity += acceleration * dt. This is the constant-acceleration specialization of Velocity Verlet.
+2. Render moving objects in Godot (e.g. a test population of 1,000 objects), using Orbitum as the authority. Verify known trajectories, constant velocity after commands stop, multiple acceleration commands, rotated local axes, invalid/removed IDs, ordering and slot reuse. Use the fixed simulation clock from the beginning; add page-parallel execution once sequential correctness is established.
 3. Add internal gravity and full Velocity Verlet with endpoint acceleration evaluation and cache invalidation. Later add Keplerian transitions and typed payload lists for commands such as SetOrbit and SpawnObject. See [physics](physics.md).
 4. Test payload bounds and type routing, reused buffers and no stale payload references. Compare sequential/parallel physics outcomes; benchmark allocation and command dispatch under representative loads. No implementation or performance result is claimed.
 
 Commands also provide a future foundation for recording/replaying tick inputs and authoritative network requests. Serialize explicit command fields and typed payload data, never raw memory, local payload indices alone or pointers. Host-side validation, permission checks, stable ordering, tick IDs and initial state are required; command ordering by itself does not guarantee bitwise determinism across platforms.
+
+## Planned: externally clocked simulation thread
+
+The owner has selected a dedicated Orbitum simulation thread from the initial movement implementation, externally triggered by the host rather than by an internal wall-clock loop. Godot initially requests fixed steps from its physics callback; a headless host, test harness or independent scheduler can later supply requests through the same boundary. Orbitum has no dependency on Godot or its render loop. The dedicated thread is the sole owner of mutable simulation state while running; page workers are delegated independent calculation work and joined before publication.
+
+~~~mermaid
+sequenceDiagram
+    participant H as Host / Godot
+    participant Q as Bounded request queue
+    participant S as Orbitum owner thread
+    H->>Q: TryRequestTick(command buffer)
+    Q-->>H: Accepted (or full)
+    Q->>S: Wake and consume request
+    Note over H: Gameplay and rendering continue
+    S->>S: Ordered commands, fixed step, join workers
+    S-->>H: Publish completed snapshot and events
+    Note over S: Block until another request or shutdown
+~~~
+
+### Time and scheduling
+
+- Configure a positive fixed rate for a run, with dt = 1 / TPS. Twenty TPS (50 ms) and sixty TPS (approximately 16.67 ms) are initial benchmark candidates, not measured targets or a fixed product requirement. Also compare 30 and 120 TPS if useful. The simulation tick counter advances only when a complete step succeeds; derive simulation time from the initial epoch and completed step count. Never advance the authoritative time merely because a request arrived.
+- Godot initially acts as the external clock in _PhysicsProcess, not _Process. If host and Orbitum rates match, submit one request per physics callback; otherwise maintain a fixed-step accumulator on the host. For example, 60 host physics callbacks per second can drive a 20 TPS Orbitum by requesting one step per three callbacks. Godot's local physics rate and Orbitum's rate need not match.
+- The host requests work without waiting for its completion on the render/main thread. A dedicated worker waits on a blocking synchronization primitive (e.g. SemaphoreSlim with cancellation) or a bounded blocking queue, never busy-polls. Every accepted request represents exactly one fixed step, even if its command batch is empty. Do not require a gameplay command to advance time.
+- Fixed simulation time is distinct from monotonic wall-clock scheduling and render time. A host callback or rendering stall can delay request production; an external clock cannot guarantee real-time progression if its producer stalls. Godot may issue catch-up requests within its own physics-step limits. A future independent monotonic scheduler can drive the same worker when tighter wall-clock independence is needed.
+- Do not automatically increase dt, reduce the integration rate based on load, or stretch a step to match frame duration. Variable dt can undermine Verlet accuracy and long-term stability. Reduce nonessential queries/publication/render work, use lazy Kepler propagation, and profile before increasing load. A deliberate change of fixed rate at a controlled session boundary is a separate configuration decision.
+
+### Request handoff and backpressure
+
+Illustrative API (not implemented): TryRequestTick accepts a sealed CommandBuffer and returns acceptance or a status such as QueueFull/Stopped; the worker privately runs PhysicsTick(fixedDt, commands). Associate each accepted request with an ordered tick number and the exact batch for that step. Queue insertion and notification must be atomic with respect to ownership: a signal alone must not race ahead of the batch, and the worker must not execute unaccepted requests. Do not use a single coalescing boolean event as a queue for multiple ticks.
+
+Use a bounded FIFO queue of pending requests (in addition to the single in-flight step). Start with a small configurable backlog; a candidate is two pending steps, to be tuned from measured latency and throughput. The host must not create an unbounded backlog. With an occasional overrun, accepted steps may be processed back-to-back to catch up. If the queue is full, return backpressure immediately: no command batch is silently accepted, overwritten or lost. Keep rejected one-shot commands pending for a later accepted step in order; continuous inputs need an explicit per-step sampling policy. Cap host catch-up debt as well, so overload cannot simply move from the worker queue to an unbounded producer queue.
+
+Initial proposed overload policy: prefer bounded catch-up and then explicit slow simulation relative to wall time over unstable dt or blocking rendering. When debt is capped/discarded, discard only unscheduled wall-time demand, not already accepted ticks or one-shot commands. Do not fabricate skipped authoritative tick numbers. Expose lag/overload metrics and let the host decide whether to pause or surface a warning. Sustained overload cannot be solved by buffering. Exact queue/debt capacities and overload thresholds remain configurable and unmeasured.
+
+Use reusable buffers with exclusive ownership transfer. With at most one in-flight batch and no queued batch, producer and consumer can use two buffers; additional pending requests require additional owned buffers or copies. A successful submission transfers ownership until the consumer returns/releases it; a rejected submission leaves ownership with the caller. Do not clear, modify or recycle submitted commands or payload arrays while queued or executing. Publish buffer-return/completion independently of render snapshots. Commands submitted during a running step belong to a future step. A one-shot action is executed once; held thrust is sampled and supplied per accepted step (including catch-up steps), not accidentally duplicated or stopped due to render rate.
+
+### Snapshot publication and smooth rendering
+
+Publish completed, timestamped snapshots (tick number, simulation time, stable IDs, positions, velocities and orientations as required) after all page workers join. The host reads immutable snapshots or leased read-only buffers, never live mutable SpaceObject refs. An atomic reference swap with immutable data is a simple starting point; pooled/double/triple buffers require reader lifetime management so a writer never overwrites a buffer still being read. Do not assume a two-buffer swap alone makes concurrent reading safe. Keep reliable lifecycle/command-result events separately from latest-state publication so dropping an intermediate render snapshot cannot lose events. Snapshot creation and copying costs must be measured; publish only the required data, not necessarily a second entire universe.
+
+Godot renders from the latest two suitable snapshots at a presentation time normally delayed by about one simulation step (50 ms at 20 TPS; about 16.67 ms at 60 TPS), potentially more if delivery jitter requires it. Match objects by stable ID and use the actual snapshot timestamps, not the number of rendered frames:
+
+~~~text
+alpha = clamp((renderSimulationTime - tPrevious) / (tCurrent - tPrevious), 0, 1)
+position = previousPosition + (currentPosition - previousPosition) * alpha
+rotation = Slerp(previousRotation, currentRotation, alpha)
+~~~
+
+Use a monotonic presentation clock mapped onto simulation time with an interpolation delay. If no newer snapshot is available, initially clamp/hold the latest state; bounded extrapolation or local-player prediction can be added later. Handle equal timestamps and missing history explicitly. A stalled simulation may visibly freeze or slow down, rather than rendering an invented authoritative trajectory. Interpolate only continuous trajectories; reset history for teleportation, explicit discontinuous orbit changes, spawn/despawn or incompatible reference changes. Subtract a common observer origin in double precision before converting to Godot floats; never interpolate coordinates expressed in mismatched origins. Keplerian trajectories may later be evaluated directly at the presentation time from immutable orbital data. Render interpolation is visual only and must not feed back into physical state.
+
+Godot scene-tree/node updates stay on the appropriate Godot thread. The Orbitum owner and page workers must not call arbitrary Godot APIs; bridge logging/events safely if necessary. At 20 TPS and 120 render FPS there are on average six rendered frames per simulation interval; interpolation is cheap vector arithmetic, but node updates, snapshot copying and synchronization may dominate. Profile rather than assume cost. Godot local collisions and the authoritative simulation remain separate concerns; define their timing/impulse handoff before integrating collision gameplay.
+
+### Lifecycle and verification
+
+Start the worker explicitly after initialization; reject requests before startup and after shutdown begins. Stop accepting requests, wake a blocked worker via cancellation, finish or explicitly cancel queued work according to a documented shutdown policy, join the worker, then dispose synchronization primitives and buffers. No orphaned threads, busy waits or silent exceptions; report worker failures to the host and stop further mutation rather than publish a partial tick. Avoid joining the worker from itself. Synchronous stepping may remain a test/internal helper when the worker is not running; it must not compete with the owner thread.
+
+Test empty batches, ordered bursts, rejected submissions, buffer lifetime, same-object commands, one-shot versus held input, fixed dt despite variable render rate, catch-up/overload, shutdown while idle and while busy, worker failure, snapshot consistency and interpolation discontinuities. Measure request-to-start latency, tick execution time (including workers/publication), backlog depth, wall/simulation lag, CPU/GC and missed deadlines. For real-time operation at a configured rate, average work must fit within the step budget with enough headroom for jitter. A dedicated thread does not create extra CPU capacity.
 
 ## Planned: fixed-step parallel simulation
 

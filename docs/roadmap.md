@@ -18,8 +18,9 @@
 
 ## M2 — Orbitum simulation and large-world foundation
 - [ ] Basic tagged command buffer; sequential ordered dispatch, stable-ID validation and per-tick object-local acceleration. See [command architecture](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer).
-- [ ] Sequential fixed-step constant-acceleration movement (Velocity Verlet specialization) and first Godot visualization without gravity.
-- [ ] Fixed simulation clock; page-based parallel work using Parallel.For with single-threaded mutation boundaries.
+- [ ] Dedicated externally triggered simulation thread, fixed clock, bounded tick/command handoff, backpressure and clean shutdown. See [thread scheduling](orbitum/architecture.md#planned-externally-clocked-simulation-thread).
+- [ ] Sequential fixed-step constant-acceleration movement (Velocity Verlet specialization), timestamped snapshot publication and interpolated Godot visualization without gravity.
+- [ ] Page-based parallel work using Parallel.For with single-threaded mutation boundaries; benchmark fixed rates (20, 30, 60, 120 TPS candidates) and overload behavior.
 - [ ] Stable gravity sources, parent relationships and dominant-source gravitational integration.
 - [ ] Dynamic Mode: fixed-step Velocity Verlet, force/acceleration cache, rotation integration and numerical error tolerances.
 - [ ] Keplerian Mode: orbital conversion and epoch-based propagation; circular/equatorial handling and explicit unsupported trajectory policy.
