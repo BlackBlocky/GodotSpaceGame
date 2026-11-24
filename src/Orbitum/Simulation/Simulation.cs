@@ -85,6 +85,9 @@ public class Simulation(ILogger logger)
             objectIdToIndex.Remove(id);
 
             // Page cleanup
+            // TODO: Delay release of empty pages until they have stayed empty for a configurable
+            // interval. Run cleanup between ticks, and reset the empty timer when a page is reused.
+            // Skip empty retained pages during updates to avoid allocation thrashing at page boundaries.
             currentPage.slotsTaken--;
             if (currentPage.slotsTaken == 0) spaceObjects[page] = null;
 

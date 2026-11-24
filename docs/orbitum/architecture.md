@@ -1,75 +1,145 @@
-# Orbitum — Object storage and simulation architecture
+# Orbitum — implementation and simulation architecture
 
-> Status: planned design, agreed direction on 2026-11-24. Not an implementation or measured performance claim. Documented by ChatGPT (OpenAI) from the project owner's design discussion.
+> Reviewed 2026-11-24. Written by ChatGPT (OpenAI) from the owner's design decisions and the source on main. The storage foundation is implemented; the simulation, delayed cleanup and multiplayer described as planned are not. No build, tests or benchmarks were run for this documentation.
 
-## Scope
+## Purpose and boundaries
 
-Orbitum is a reusable C# space simulation core, independent of Godot. It owns physical state and persistent object identity; Godot associates gameplay data (inventory, module types, health, rendering and local collisions) with object IDs. Use double-precision world position and velocity, mass, and rotation/angular velocity as required. Relative float coordinates are derived output, not authoritative state. Subtract a stable observer origin in double precision before conversion; each client may use its own floating origin.
+Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. `Core.Init()` sets a status and logs through `ILogger`; Godot's `SpaceEngine` bridges the logger but does not yet run `Simulation`.
 
-## Paged object pool
+Orbitum owns physical state and object IDs, not the gameplay meaning of an object. Godot can associate ID 112 with a station module, inventory, health, oxygen, player interactions and rendering. These semantics do not belong in the simulation core.
 
-Use fixed-size contiguous arrays of SpaceObject structs, initially 1024 slots per page. Allocate pages on demand instead of resizing a single large array. The page directory may contain vacant entries; do not shift existing pages or live objects.
+## Implemented source layout
+
+| File | Responsibility |
+| --- | --- |
+| [Core.cs](../../src/Orbitum/Core/Core.cs) | Initialization and status |
+| [ILogger.cs](../../src/Orbitum/ILogger.cs) | Host-independent logging interface |
+| [Simulation.cs](../../src/Orbitum/Simulation/Simulation.cs) | Object lifecycle, lookup and page directory |
+| [ArrayPage.cs](../../src/Orbitum/Simulation/ArrayPage.cs) | Generic unmanaged array and occupancy counter |
+| [IndexQueue.cs](../../src/Orbitum/Simulation/IndexQueue.cs) | Global slot allocator and minimum-priority recycling |
+| [SpaceObject.cs](../../src/Orbitum/Simulation/SpaceObject.cs) | Physical state struct |
+| [Vector3d.cs](../../src/Orbitum/Vector3d.cs), [Vector3df.cs](../../src/Orbitum/Vector3df.cs) | Double- and single-precision vector containers |
+
+## Implemented: physical data
+
+`SpaceObject` is an unmanaged value type. Current fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| Id | readonly ulong | Monotonic object identity (counter starts at 1) |
+| isValid | bool | Actual slot validity; false by default |
+| Position, Velocity | Vector3d | Three doubles each |
+| Rotation | System.Numerics.Quaternion | Four floats |
+| Mass | double | Physical mass |
+| RelativePosition | Vector3df | Three floats; reserved for Godot-relative output |
+
+The current constructor does not set validity; the allocator sets it explicitly. A new array contains default structs, with validity false. Invalidated slots can retain old IDs and physical data until reused: validity is **not** inferred from ID. Rotation integration and relative-position calculations do not exist yet. The exact struct size should be measured using Unsafe.SizeOf rather than assumed.
+
+## Implemented: paged object pool
 
 ```text
-Page directory
-  0 -> SpaceObject[1024]  + local free stack + live count
-  1 -> SpaceObject[1024]  + local free stack + live count
-  2 -> null              (released page)
-  3 -> SpaceObject[1024]  + local free stack + live count
-
-Available pages -> min-priority queue (page index is priority)
+Simulation
+  idCounter: ulong (starts at 1)
+  objectIdToIndex: Dictionary<ulong, int>
+  indexQueue: IndexQueue
+      nextIndex: int (starts at 0)
+      recycledIndices: PriorityQueue<int, int>
+  spaceObjects: List<ArrayPage<SpaceObject>?>
+      page 0 -> SpaceObject[128] + slotsTaken
+      page 1 -> null (released)
+      page 2 -> SpaceObject[128] + slotsTaken
 ```
 
-A global slot index maps directly to page = index / 1024 and local slot = index % 1024. Reserve object ID 0 for inactive slots; use nonzero persistent IDs for real objects. Storage indices are recyclable and are not persistent object identities.
+Each `ArrayPage<T>` is a class constrained to unmanaged T. Its array stores values inline, while the page owns a mutable occupancy counter. PAGE_SIZE is currently 128, not 1024. The list starts empty with capacity one. Pages are allocated on demand and are never shifted; the directory may retain null holes after releases.
 
-## Allocation policy
+A global slot index maps to its page by integer division by 128 and its local slot by remainder. Direct index lookup requires no hashing. No active-slot list or per-page free stack is used. The ID dictionary contains indices, not copies of SpaceObjects.
 
-Maintain a min-priority queue of allocated pages with free slots, prioritized by ascending page index. Each page has a local Stack<int> of free indices (or equivalent free-list representation) and an active count.
+### Allocation and deletion
 
-- Allocate from the lowest-index available page; pop a local free index. Remove the page from the queue when it becomes full.
-- Allocate a new page only when no existing allocated page has space. Reuse vacant page-directory entries before extending the directory.
-- On deletion, validate the object's identity, resolve parent/child relationships, clear its slot, return the index to its page's free stack and decrement its active count. Reject duplicate frees.
-- When a full page gains its first free slot, add it to the priority queue exactly once. Never allow duplicate valid entries for the same page.
-- Release completely empty pages by clearing their directory entries, without renumbering other pages. Remove or invalidate their queue entries. A small retention policy (e.g. retain page zero) may avoid allocation churn.
-- Recreate the local free list when a released page is allocated again.
+1. IndexQueue returns the smallest recycled index if available, otherwise returns and increments nextIndex. Recycled entries use the index itself as priority. New slots are never pre-enqueued.
+2. AddSpaceObjet (current spelling in code) allocates an ID, gets a slot, appends or recreates the corresponding page if necessary, initializes the struct with isValid true, increments slotsTaken, and adds ID -> index.
+3. GetSpaceObjectById resolves an ID via the dictionary, then returns a mutable ref into the page. The internal index lookup can intentionally return invalid slots. Missing IDs or absent pages return a shared invalidObject dummy.
+4. RemoveSpaceObjectById finds the index, sets isValid false, enqueues the freed index, removes the ID mapping, decrements slotsTaken and currently sets the directory entry to null when the page becomes empty.
 
-Preferentially filling early pages reduces fragmentation and helps trailing pages become empty naturally. It does not guarantee compaction: one long-lived object may keep a page allocated. No relocation of live objects or global compaction is planned.
+Lower global indices are preferentially reused, encouraging occupancy of earlier pages without moving live objects. Released-page indices remain in the global recycling heap and recreate their page on demand. The old proposed priority queue of pages and local stacks is superseded by this simpler implemented design. No live compaction is planned. One remaining live object can keep an otherwise empty page allocated.
 
-## Identity and relationships
+### Complexity
 
-Use persistent IDs or generation-checked slot handles for parent/child links; do not retain managed refs into recyclable storage. An old handle must never resolve to a new object in the same slot. Generation metadata must survive page recreation, or a page epoch must provide equivalent invalidation. A separate optional ID-to-slot dictionary may support external ID queries without copying full structs.
+Let r be the number of recycled indices, p the directory length, B the page capacity (128), and a the number of nonempty pages for a future tick.
 
-Persistent celestial gravity sources may use a separate append-only store and stable indices. A dominant gravity source per object is the initial simulation model; full N-body gravity is not required. Parent deletion must explicitly detach or reparent children according to game policy.
-
-## Tick execution
-
-Use a fixed timestep and plan sequential, parallel and automatic execution modes. The baseline iteration scans allocated pages and skips invalid slots (ID 0); no separate active-index set is required. Parallel.For can distribute pages or ranges within pages; benchmark the granularity so one allocated page does not prevent parallel execution.
-
-At each tick boundary, apply queued external commands (creation, deletion, reparenting and forces). Prepare a consistent read-only gravity/reference snapshot, then update independent objects in parallel, each worker writing only its assigned slots. Publish a consistent state after workers finish. Do not modify the page directory, free lists or relationships while workers are running. Cross-object dependencies require a read snapshot or staged updates; full double buffering is not automatically necessary. External readers must use synchronized access or published snapshots.
-
-Relative coordinates may be produced in the update pass when the observer origin is fixed and corresponds to the intended tick time; otherwise derive them after the relevant state is finalized.
-
-## Complexity and tradeoffs
-
-| Operation | Expected cost |
+| Operation | Cost |
 | --- | --- |
-| Direct validated slot access | O(1) |
-| Local free-slot push/pop | O(1) amortized |
-| Available-page heap insertion/removal | O(log P), excluding occasional resizing |
-| New page initialization | O(page size) |
-| Tick scan | O(directory size + allocated slots), plus physics work |
-| Parent deletion | Depends on number of affected relationships |
+| Direct slot access | O(1), excluding logging |
+| ID lookup | Average O(1) |
+| Allocate unused index | O(1) |
+| Allocate recycled index | O(log r) |
+| Recycle index | O(log r) amortized |
+| Add/remove ID mapping | Average O(1), insertion amortized |
+| Allocate page | O(B) initialization |
+| Release page reference | O(1), excluding GC |
+| Planned page scan | O(p + a * B), plus physical computation |
 
-P is the number of available pages. Page release makes storage eligible for garbage collection, not necessarily immediate OS memory reclamation. Sparse pages may waste memory and scan time. Measure before adding active-slot lists, compaction or more elaborate allocators.
+Occasional heap, dictionary or list resizing copies internal storage. The global recycling heap and directory can retain memory from historical peak usage even after pages are released. The GC may reclaim released arrays only after all references are gone and does not necessarily return memory immediately to the OS.
 
-## Validation and implementation milestones
+## Next implementation: delayed page cleanup
 
-- [ ] Implement page storage and free-index recycling.
-- [ ] Implement prioritized page allocation and empty-page release.
-- [ ] Test stable indices, duplicate-free rejection, full-page transitions, page recreation and stale handles.
-- [ ] Test parent deletion and gravity-source consistency.
-- [ ] Implement fixed-step sequential and parallel updates with safe command boundaries.
-- [ ] Benchmark dense/sparse occupancy, allocation churn, memory usage and parallel scaling at several page sizes.
-- [ ] Verify snapshot consistency and numerical behavior across execution modes.
+The current immediate release can thrash when object counts alternate around a page boundary (e.g. 128 and 129 objects). Keep empty pages for a configurable grace interval rather than immediately releasing them.
 
-Page size 1024 is a starting design choice, not a measured optimum. Exact handle encoding, retention policy, tick rate and parallel threshold remain open until implementation and benchmarks.
+- Record the tick/time when occupancy first reaches zero; clear/reset that state when the page is occupied again.
+- Cleanup only between parallel update phases, at a configurable cadence. Release pages that have stayed empty continuously for the grace period.
+- Skip all empty retained pages during simulation. Optionally retain a small warm reserve.
+- Suggested starting parameters: ten seconds empty, cleanup once per second, subject to measurement. Tick-based timing requires a defined tick rate; no fixed rate has been selected.
+
+A TODO is placed at the current release site. This change is not implemented by this documentation update.
+
+## Planned: fixed-step parallel simulation
+
+Use page-sized work items as the default scheduling unit. A page is both a storage container and a contiguous work package. No per-object lookup, sorting or temporary object list is needed for tick iteration.
+
+```csharp
+// Illustrative planned code; not yet part of Simulation.
+Parallel.For(0, spaceObjects.Count, pageIndex =>
+{
+    var page = spaceObjects[pageIndex];
+    if (page is null || page.slotsTaken == 0)
+        return;
+
+    for (int i = 0; i < page.PageSize; i++)
+    {
+        ref SpaceObject obj = ref page.Array[i];
+        if (!obj.isValid)
+            continue;
+
+        UpdateObject(ref obj, deltaTime);
+    }
+});
+```
+
+Parallel.For uses worker scheduling rather than creating a thread per page. A worker may process several pages; the number of nonempty pages bounds useful page-level concurrency. Smaller pages improve scheduling granularity and release granularity but increase allocations and metadata. At low page counts or unequal work, sequential execution or subdivision may be preferable. Benchmark 64, 128, 256, 512 and 1024 slots; do not treat 128 as a measured optimum. Consider sequential, parallel and automatic execution modes.
+
+### Tick phases and thread safety
+
+1. **Preparation (single owner):** drain queued external commands, allocate/remove/reparent objects, perform cleanup, prepare a consistent read-only gravity/reference snapshot.
+2. **Calculation (parallel workers):** update only assigned objects. Do not mutate the page directory, ID dictionary, IndexQueue, occupancy counts or object lifecycle. Shared physical inputs must be stable for the tick.
+3. **Publication (single owner):** wait for all workers, publish consistent results and events to Godot/network readers.
+
+External commands and readers need synchronization or snapshots. The current public ref APIs are not safe for unrestricted external access or concurrent mutation. No full second world buffer is inherently required for independent updates; cross-object dependencies require snapshots or staged calculations. Do not retain mutable refs across lifecycle changes, even within a tick boundary.
+
+## Planned: gravity, coordinates and integration
+
+Start with a dominant gravitational source per object, with stable append-only celestial sources where practical; avoid naive all-pairs gravity. Stable parent IDs can represent relationships, with explicit detach/reparent behavior on deletion. No gravity, parent/child storage or integration exists yet.
+
+Keep absolute position/velocity in double precision and use SI units. A stable per-observer origin may produce relative float coordinates after subtraction in double precision. The current relative-position field can represent one view; multiple observers need separate outputs or on-demand queries rather than overwriting one shared value. Fuse coordinate calculation into the object update when the reference origin matches the intended tick time. Otherwise compute after the reference state is finalized. Godot should rebase its local physics origin only when necessary, preserving velocities and resetting interpolation as appropriate. Use quaternion rotation and add angular velocity as needed.
+
+Orbitum should provide physical snapshots and IDs; Godot owns local gameplay, collisions and semantic data. Choose one authority for each physical state. Start multiplayer with a single authoritative host and separate physical/gameplay replication; see [networking](../networking.md).
+
+## Source-review notes and validation
+
+- Current invalidObject is one mutable dummy per Simulation instance. It can be overwritten or written by competing callers. Treat missing results as read-only/invalid; consider safe lookup APIs or a thread-local dummy if necessary.
+- A returned ref can refer to a recycled slot or keep a released page alive. Persist IDs instead, and validate identity when re-resolving. A generational handle system is not implemented.
+- Negative indices are explicitly outside the current internal contract; guarding them is an optional hardening step.
+- The public validity flag and page counters rely on caller discipline. Protect lifecycle invariants and avoid duplicate recycling. The private explicit-ID overload would need validation and counter reconciliation if exposed for loading/replication.
+- Vector3df.Zero currently returns Vector3d, not Vector3df. Core.GlobalStatus is non-nullable but not initialized until Init(); review nullable warnings. These observations are not code changes.
+- Test empty and missing lookups, allocation across 128/129 boundaries, recycling the smallest free index, page release/recreation, unchanged surviving indices, duplicate removal, and stale-reference behavior.
+- Test delayed release and rapid occupancy oscillation; then compare sequential/parallel results and verify consistent gravity and external snapshots.
+- Measure dense/sparse scans, allocator churn, GC, tick latency and scaling. No performance result is claimed yet.
