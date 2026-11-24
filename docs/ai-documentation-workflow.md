@@ -1,0 +1,57 @@
+# AI workflow — documentation updates
+
+This is the maintainer runbook for ChatGPT, Codex and other coding agents. It is not game architecture documentation. Follow it when the owner requests a documentation update (including "doc update"). Do not run updates or modify implementation autonomously.
+
+## Review checkpoint
+
+- Last fully reviewed source commit: `7c3710a4a15ba081b2c98ac6101e66eb58689563`
+- Review scope: Orbitum source, Godot integration, project configuration and all project documentation.
+- Review date: 2026-11-24.
+- Verification: source inspection only; no build, tests or benchmarks executed.
+
+The checkpoint identifies the exact repository snapshot inspected, not a promise that later commits were reviewed. The initial checkpoint includes the documentation update and comment-only cleanup TODO.
+
+## Incremental update procedure
+
+1. Resolve the requested branch (default: main) to an immutable head SHA before reading. Read this runbook and existing relevant documentation.
+2. Check that the checkpoint exists and is an ancestor of the target head. Inspect the diff from checkpoint to head, including added, removed, renamed and modified files. Example local commands:
+   ```sh
+   git merge-base --is-ancestor <checkpoint> <target>
+   git diff --name-status <checkpoint> <target>
+   git diff <checkpoint> <target> -- src/ docs/ README.md GodotSpaceGame.csproj project.godot scenes/
+   ```
+   With GitHub-only access, use the commit comparison API and fetch changed files at the pinned target SHA. Check for pagination/truncation; never assume a partial diff is complete.
+3. Read affected implementations in context, including callers, dependencies, public interfaces, tests and configuration. Use the diff to limit investigation, not as the sole source of truth. If no relevant changes exist, avoid rewriting documents merely for activity.
+4. Reconcile actual source with prior design decisions. Update only affected sections and cross-references. Preserve still-valid plans and explain superseded decisions where useful. Incorporate explicit new owner decisions, labeling them as plans if not implemented.
+5. Review the resulting documentation for contradictions, outdated identifiers, broken links, misleading roadmap checkboxes and unsupported performance claims. Inspect the final diff.
+6. Advance the checkpoint in this file to the immutable source SHA actually reviewed, along with date, scope and verification status. Never use the SHA of the documentation commit being created (self-reference). Do not advance the global checkpoint for a partial review that leaves other relevant changes unexamined; describe partial scope separately.
+7. If authorized to write, commit the documentation and checkpoint together on the requested branch. Preserve unrelated changes, avoid force pushes, and verify the resulting branch/commit. If the branch moved, inspect new changes before rebasing or retrying. Report files, commit, review findings, limitations and any decisions made without explicit owner direction.
+
+## Documentation map
+
+| File | Responsibility |
+| --- | --- |
+| [README.md](../README.md) | Project overview, status, technology, documentation links and AI disclosure |
+| [architecture.md](architecture.md) | Overall Godot/Orbitum boundaries and integration |
+| [orbitum/architecture.md](orbitum/architecture.md) | Detailed simulation implementation, data structures, invariants, complexity, design and validation |
+| [networking.md](networking.md) | Multiplayer design, authority, replication and transport |
+| [roadmap.md](roadmap.md) | Milestones and source-level implementation status |
+
+Key source paths: `src/Orbitum/`, `src/SpaceEngine.cs`, project configuration and scenes. Expand this map when the project structure changes.
+
+## Quality rules
+
+- Write project documentation in English, matching the existing style.
+- Distinguish implemented behavior, intended design, open questions and measured results. A TODO or illustrative code snippet is not an implemented feature.
+- Treat source as authoritative for current behavior, and the owner's stated decisions as authoritative for future intent. Do not silently convert a suggestion into an accepted decision.
+- Keep architecture details technically precise: ownership, data lifetime, validity, threading, complexity assumptions, numerical precision and failure cases. Avoid claiming performance without measurements.
+- Keep roadmap items checked only when their stated scope is present in source. State whether tests were actually run.
+- Preserve AI authorship disclosures. Do not alter licensing, unrelated source, dependencies or gameplay logic as part of documentation maintenance. Report discovered defects separately; add source TODOs only when requested.
+- Avoid unnecessary duplication and wholesale rewrites. Keep useful context, design rationale and unimplemented plans unless explicitly superseded.
+- If repository access, diffs or source are incomplete, state the limitation and do not mark the review complete.
+
+## When to perform a full review
+
+Prefer incremental updates after completed features or meaningful architecture changes, rather than every commit. Perform a broader review after major refactors, milestone completion, long gaps, inconsistent documentation, missing/non-ancestor checkpoints, or unreliable/truncated comparisons. Full reviews inspect the complete relevant source tree and all documentation, not just changed lines.
+
+This runbook is maintained alongside the documentation and may be improved when the owner requests workflow changes.
