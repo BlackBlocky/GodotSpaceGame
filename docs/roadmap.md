@@ -19,7 +19,9 @@
 ## M2 — Orbitum simulation and large-world foundation
 - [ ] Fixed timestep; page-based parallel work using Parallel.For with single-threaded mutation boundaries.
 - [ ] Stable gravity sources, parent relationships and dominant-source gravitational integration.
-- [ ] Position/velocity and rotation integration; define units and numerical error tolerances.
+- [ ] Dynamic Mode: fixed-step Velocity Verlet, force/acceleration cache, rotation integration and numerical error tolerances.
+- [ ] Keplerian Mode: orbital conversion and epoch-based propagation; circular/equatorial handling and explicit unsupported trajectory policy.
+- [ ] Hybrid mode transitions, ten-second configurable quiet interval, interaction activation/hysteresis and orbit-stability tests. See [Orbitum physics](orbitum/physics.md).
 - [ ] Observer-relative coordinates, Godot origin rebasing, and nearby/far queries.
 - [ ] State publication and command processing; validate consistent reads and independent writes.
 - [ ] Benchmark sequential/parallel modes and page sizes (e.g. 64–1024); decide automatic threshold from measurements.
@@ -37,7 +39,7 @@
 - [ ] Direct connectivity and relay fallback using a suitable library/service.
 
 ## M5 — Optimization
-- [ ] Interest management, distant analytic trajectories and adaptive update rates.
+- [ ] Interest management, optimized analytic trajectory queries and adaptive publication rates.
 - [ ] Dead reckoning and measurable error thresholds.
 - [ ] Repeatable network and simulation benchmarks.
 

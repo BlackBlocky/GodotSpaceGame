@@ -34,7 +34,7 @@ Define one authority per physical state; avoid double integration when local phy
 
 The current SpaceObject stores double-precision position, velocity and mass, a single-precision System.Numerics.Quaternion and a single-precision Vector3df relative-position field. Relative positions are not yet calculated. Plan metre/second units, fixed simulation timesteps, interpolation, and a per-observer floating origin. Subtract the reference point in double precision before conversion to float. Rebase Godot's local physics world at a configurable distance rather than moving it every frame. Sector-relative or hierarchical coordinates may be necessary at galactic distances.
 
-Expose nearby/far queries and use analytic distant trajectories where appropriate. Start with dominant-source gravity rather than full N-body gravity.
+Expose nearby/far queries. The planned hybrid physics model uses Dynamic Mode (fixed-step Velocity Verlet) for active interactions and Keplerian Mode (epoch-based two-body propagation) for undisturbed trajectories, independent of rendering distance. Start with dominant-source gravity rather than full N-body gravity. See [Orbitum physics](orbitum/physics.md) for transition policy, equations and validation.
 
 ## Next work
 
@@ -43,4 +43,4 @@ Expose nearby/far queries and use analytic distant trajectories where appropriat
 3. Rotation/position integration and relative output; Godot physics bridge and playable local scenario.
 4. Save/load and multiplayer prototype, followed by profiling-led improvements.
 
-Tick rate, page-size optimum, numerical integration, standalone packaging, export targets, collision handoff and persistence format remain open. See the [roadmap](roadmap.md).
+Tick rate, page-size optimum, detailed propagator representation, standalone packaging, export targets, collision handoff and persistence format remain open. See the [roadmap](roadmap.md).

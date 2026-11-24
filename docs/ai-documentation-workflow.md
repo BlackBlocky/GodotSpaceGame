@@ -11,6 +11,8 @@ This is the maintainer runbook for ChatGPT, Codex and other coding agents. It is
 
 The checkpoint identifies the exact repository snapshot inspected, not a promise that later commits were reviewed. The initial checkpoint includes the documentation update and comment-only cleanup TODO.
 
+Physics design update (2026-11-24): partial review at source head e3c752d092e0be28db0212ab180b016a63c5e404; inspected relevant Orbitum storage, architecture and roadmap, and the comparison against the prior checkpoint (only documentation workflow additions). Global full-review checkpoint retained; no build or tests performed.
+
 ## Incremental update procedure
 
 1. Resolve the requested branch (default: main) to an immutable head SHA before reading. Read this runbook and existing relevant documentation.
@@ -34,6 +36,7 @@ The checkpoint identifies the exact repository snapshot inspected, not a promise
 | [README.md](../README.md) | Project overview, status, technology, documentation links and AI disclosure |
 | [architecture.md](architecture.md) | Overall Godot/Orbitum boundaries and integration |
 | [orbitum/architecture.md](orbitum/architecture.md) | Detailed simulation implementation, data structures, invariants, complexity, design and validation |
+| [orbitum/physics.md](orbitum/physics.md) | Planned hybrid physics, Kepler propagation, Velocity Verlet, mode transitions, validation |
 | [networking.md](networking.md) | Multiplayer design, authority, replication and transport |
 | [roadmap.md](roadmap.md) | Milestones and source-level implementation status |
 
