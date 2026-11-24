@@ -23,6 +23,12 @@ public class Simulation(ILogger logger)
     private readonly List<ArrayPage<SpaceObject>?> spaceObjects = new(1);
     private readonly Dictionary<ulong, int> objectIdToIndex = new(PAGE_SIZE);
 
+    public ulong passedTicks { get; private set; } = 0;
+
+
+
+    // ================= Source =================
+
     private SpaceObject invalidObject = default;
     private ref SpaceObject GetSpaceObjectByIndex(int index)
     {
@@ -96,7 +102,8 @@ public class Simulation(ILogger logger)
     }
 
     // Non-thread safe!
-    private void Cleanup() {
+    private void Cleanup()
+    {
         // Nullize unsued pages
         for (int i = 0; i < spaceObjects.Count; i++)
         {
@@ -109,9 +116,16 @@ public class Simulation(ILogger logger)
         // Remove trailing null entries without shifting occupied pages.
         // Recycled indices remain valid because IndexQueue always
         // returns the smallest available index first.
-        while ((spaceObjects.Count > 0) && (spaceObjects[^1] == null)) {
+        while ((spaceObjects.Count > 0) && (spaceObjects[^1] == null))
+        {
             spaceObjects.RemoveAt(spaceObjects.Count - 1);
         }
+    }
+
+    public void DoTick(double dt) {
+
+        passedTicks++;
+        logger.Info($"Passed Tick, total: {passedTicks}");
     }
 
 }
