@@ -54,6 +54,42 @@ Each `ArrayPage<T>` is a class constrained to unmanaged T. Its array stores valu
 
 A global slot index maps to its page by integer division by 128 and its local slot by remainder. Direct index lookup requires no hashing. No active-slot list or per-page free stack is used. The ID dictionary contains indices, not copies of SpaceObjects.
 
+
+### Page layout at a glance
+
+```mermaid
+flowchart TB
+    ID["Object ID 42"] --> D["ID dictionary: 42 → 258"]
+    D --> I["Global slot 258"]
+    I -->|"258 / 128 = 2; remainder 2"| L2
+
+    subgraph Directory["Page directory — List of nullable page references"]
+        direction LR
+        L0["0"] ~~~ L1["1: null"] ~~~ L2["2"]
+    end
+
+    L0 --> P0
+    L2 --> P2
+    subgraph P0["Page 0 — slots 0–127"]
+        direction LR
+        A0["0"] ~~~ A1["1"] ~~~ A2["2"] ~~~ AX["…"] ~~~ A127["127"]
+    end
+    subgraph P2["Page 2 — slots 256–383"]
+        direction LR
+        B0["0"] ~~~ B1["1"] ~~~ B2["2: ID 42"] ~~~ BX["…"] ~~~ B127["127"]
+    end
+
+    classDef valid fill:#237a57,stroke:#52b788,color:#fff
+    classDef invalid fill:#4b5563,stroke:#9ca3af,color:#fff,stroke-dasharray: 4 3
+    classDef lookup fill:#234b78,stroke:#76a9df,color:#fff
+    class A0,A2,B0,B2 valid
+    class A1,A127,B1,B127,L1 invalid
+    class ID,D,I lookup
+    class B2 lookup
+```
+
+Example: ID 42 resolves to global slot 258, which is local slot 2 in page 2 (integer division and remainder by 128). Green cells are valid objects, grey dashed cells are invalid slots or a released page, and blue highlights the lookup path and its valid destination. The ellipses omit intermediate slots. Page 1 has no allocated array; its directory entry remains null so page 2 retains its index. Each allocated page holds a contiguous array of 128 structs and an occupancy counter (not drawn); different pages need not be contiguous in memory.
+
 ### Allocation and deletion
 
 1. IndexQueue returns the smallest recycled index if available, otherwise returns and increments nextIndex. Recycled entries use the index itself as priority. New slots are never pre-enqueued.
