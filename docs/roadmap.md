@@ -11,14 +11,16 @@
 ## M1 — Orbitum storage foundation
 - [x] Implement generic unmanaged pages and 128-slot SpaceObject storage.
 - [x] Implement monotonically increasing IDs, global priority-based index recycling and ID-to-index lookup.
-- [x] Implement create/read/remove operations, validity flag, occupancy counts and immediate empty-page release.
-- [ ] Replace immediate release with delayed cleanup/hysteresis; skip empty retained pages during ticks.
+- [x] Implement create/read/remove operations, validity flag and occupancy counts.
+- [x] Implement cleanup method releasing empty pages and trimming trailing null entries.
+- [ ] Schedule periodic cleanup; skip empty retained pages during ticks and measure whether hysteresis is needed.
 - [ ] Test index recycling, page transitions, ID lookups, invalid access and stale-reference/lifetime rules.
 - [ ] Measure allocation churn and memory behavior at different page sizes.
 
 ## M2 — Orbitum simulation and large-world foundation
 - [ ] Basic tagged command buffer; sequential ordered dispatch, stable-ID validation and per-tick object-local acceleration. See [command architecture](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer).
-- [ ] Dedicated externally triggered simulation thread, fixed clock, bounded tick/command handoff, backpressure and clean shutdown. See [thread scheduling](orbitum/architecture.md#planned-externally-clocked-simulation-thread).
+- [x] Dedicated externally triggered thread prototype, semaphore signal, fixed dt, cancellation token and tick counter; manual Space-key requests.
+- [ ] Automatic fixed-clock requests, bounded tick/command handoff, backpressure and clean shutdown. See [thread scheduling](orbitum/architecture.md#planned-externally-clocked-simulation-thread).
 - [ ] Sequential fixed-step constant-acceleration movement (Velocity Verlet specialization), timestamped snapshot publication and interpolated Godot visualization without gravity.
 - [ ] Page-based parallel work using Parallel.For with single-threaded mutation boundaries; benchmark fixed rates (20, 30, 60, 120 TPS candidates) and overload behavior.
 - [ ] Stable gravity sources, parent relationships and dominant-source gravitational integration.
@@ -26,6 +28,7 @@
 - [ ] Keplerian Mode: orbital conversion and epoch-based propagation; circular/equatorial handling and explicit unsupported trajectory policy.
 - [ ] Hybrid mode transitions, ten-second configurable quiet interval, interaction activation/hysteresis and orbit-stability tests. See [Orbitum physics](orbitum/physics.md).
 - [ ] Observer-relative coordinates, Godot origin rebasing, and nearby/far queries.
+- [ ] Page-local reusable rendering snapshot buckets; publish completed collection with safe reader ownership, no flattening. See [snapshot buckets](orbitum/architecture.md#planned-page-local-rendering-snapshot-buckets).
 - [ ] State publication, typed extended command payloads when needed (one index selected by tag); validate consistent reads, ordering, buffer lifetime and independent writes.
 - [ ] Benchmark sequential/parallel modes and page sizes (e.g. 64–1024); decide automatic threshold from measurements.
 

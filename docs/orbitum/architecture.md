@@ -1,10 +1,10 @@
 # Orbitum — implementation and simulation architecture
 
-> Reviewed 2026-11-24. Written by ChatGPT (OpenAI) from the owner's design decisions and the source on main. The storage foundation is implemented; the simulation, delayed cleanup and multiplayer described as planned are not. No build, tests or benchmarks were run for this documentation.
+> Reviewed 2026-11-25 (partial review). Written by ChatGPT (OpenAI) from the owner's design decisions and the source on main. The storage foundation, cleanup method and externally triggered tick skeleton are implemented; physics, scheduled cleanup, snapshots and multiplayer remain planned. No build, tests or benchmarks were run for this documentation.
 
 ## Purpose and boundaries
 
-Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. `Core.Init()` sets a status and logs through `ILogger`; Godot's `SpaceEngine` bridges the logger but does not yet run `Simulation`.
+Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. Godot's SpaceEngine starts Core.CoreSimulationLoop on a dedicated Thread in _Ready. A non-repeated Space key event requests a tick via SemaphoreSlim; Core waits with cancellation and calls Simulation.DoTick at a fixed 60 TPS configuration. DoTick currently only increments passedTicks and logs; there is no automatic physics clock, integration or snapshot output yet.
 
 Orbitum owns physical state and object IDs, not the gameplay meaning of an object. Godot can associate ID 112 with a station module, inventory, health, oxygen, player interactions and rendering. These semantics do not belong in the simulation core.
 
@@ -12,7 +12,7 @@ Orbitum owns physical state and object IDs, not the gameplay meaning of an objec
 
 | File | Responsibility |
 | --- | --- |
-| [Core.cs](../../src/Orbitum/Core/Core.cs) | Initialization and status |
+| [Core.cs](../../src/Orbitum/Core/Core.cs) | External tick signaling and simulation loop |
 | [ILogger.cs](../../src/Orbitum/ILogger.cs) | Host-independent logging interface |
 | [Simulation.cs](../../src/Orbitum/Simulation/Simulation.cs) | Object lifecycle, lookup and page directory |
 | [ArrayPage.cs](../../src/Orbitum/Simulation/ArrayPage.cs) | Generic unmanaged array and occupancy counter |
@@ -59,7 +59,7 @@ A global slot index maps to its page by integer division by 128 and its local sl
 1. IndexQueue returns the smallest recycled index if available, otherwise returns and increments nextIndex. Recycled entries use the index itself as priority. New slots are never pre-enqueued.
 2. AddSpaceObjet (current spelling in code) allocates an ID, gets a slot, appends or recreates the corresponding page if necessary, initializes the struct with isValid true, increments slotsTaken, and adds ID -> index.
 3. GetSpaceObjectById resolves an ID via the dictionary, then returns a mutable ref into the page. The internal index lookup can intentionally return invalid slots. Missing IDs or absent pages return a shared invalidObject dummy.
-4. RemoveSpaceObjectById finds the index, sets isValid false, enqueues the freed index, removes the ID mapping, decrements slotsTaken and currently sets the directory entry to null when the page becomes empty.
+4. RemoveSpaceObjectById finds the index, sets isValid false, enqueues the freed index, removes the ID mapping, decrements slotsTaken; empty pages remain until cleanup.
 
 Lower global indices are preferentially reused, encouraging occupancy of earlier pages without moving live objects. Released-page indices remain in the global recycling heap and recreate their page on demand. The old proposed priority queue of pages and local stacks is superseded by this simpler implemented design. No live compaction is planned. One remaining live object can keep an otherwise empty page allocated.
 
@@ -81,16 +81,9 @@ Let r be the number of recycled indices, p the directory length, B the page capa
 
 Occasional heap, dictionary or list resizing copies internal storage. The global recycling heap and directory can retain memory from historical peak usage even after pages are released. The GC may reclaim released arrays only after all references are gone and does not necessarily return memory immediately to the OS.
 
-## Next implementation: delayed page cleanup
+## Implemented cleanup method; planned scheduling
 
-The current immediate release can thrash when object counts alternate around a page boundary (e.g. 128 and 129 objects). Keep empty pages for a configurable grace interval rather than immediately releasing them.
-
-- Record the tick/time when occupancy first reaches zero; clear/reset that state when the page is occupied again.
-- Cleanup only between parallel update phases, at a configurable cadence. Release pages that have stayed empty continuously for the grace period.
-- Skip all empty retained pages during simulation. Optionally retain a small warm reserve.
-- Suggested starting parameters: ten seconds empty, cleanup once per second, subject to measurement. Tick-based timing requires a defined tick rate; no fixed rate has been selected.
-
-A TODO is placed at the current release site. This change is not implemented by this documentation update.
+Cleanup releases pages with zero occupancy and removes trailing null directory entries without shifting live pages. Smallest-free-index allocation preserves the append invariant after trimming. CLEANUP_INTERVALL_SECONDS is 32, but Cleanup is not called by DoTick yet. No continuous-empty grace timer is implemented. Schedule cleanup between worker phases; a periodic scan can release a page that only just became empty. Consider hysteresis only if allocation churn warrants it.
 
 ## Planned: tagged simulation commands and command buffer
 
@@ -210,6 +203,8 @@ sequenceDiagram
 - Fixed simulation time is distinct from monotonic wall-clock scheduling and render time. A host callback or rendering stall can delay request production; an external clock cannot guarantee real-time progression if its producer stalls. Godot may issue catch-up requests within its own physics-step limits. A future independent monotonic scheduler can drive the same worker when tighter wall-clock independence is needed.
 - Do not automatically increase dt, reduce the integration rate based on load, or stretch a step to match frame duration. Variable dt can undermine Verlet accuracy and long-term stability. Reduce nonessential queries/publication/render work, use lazy Kepler propagation, and profile before increasing load. A deliberate change of fixed rate at a controlled session boundary is a separate configuration decision.
 
+The current prototype already uses SemaphoreSlim(0), CancellationTokenSource and a dedicated Thread with manual Space-key requests. Its semaphore is unbounded, no command queue exists, and the host does not yet retain/join the thread or call Stop on exit. The following describes the target extension.
+
 ### Request handoff and backpressure
 
 Illustrative API (not implemented): TryRequestTick accepts a sealed CommandBuffer and returns acceptance or a status such as QueueFull/Stopped; the worker privately runs PhysicsTick(fixedDt, commands). Associate each accepted request with an ordered tick number and the exact batch for that step. Queue insertion and notification must be atomic with respect to ownership: a signal alone must not race ahead of the batch, and the worker must not execute unaccepted requests. Do not use a single coalescing boolean event as a queue for multiple ticks.
@@ -275,6 +270,42 @@ Parallel.For uses worker scheduling rather than creating a thread per page. A wo
 
 External commands and readers need synchronization or snapshots. The current public ref APIs are not safe for unrestricted external access or concurrent mutation. No full second world buffer is inherently required for independent updates; cross-object dependencies require snapshots or staged calculations. Do not retain mutable refs across lifecycle changes, even within a tick boundary.
 
+## Planned: page-local rendering snapshot buckets
+
+The selected output structure is a collection of reusable sublists, one per simulation page, rather than a flattened array or a list tied to worker-thread identities. Each sublist contains compact value copies of every valid SpaceObject in that page, containing only presentation-relevant fields (stable ID, position, orientation, and velocity when needed). The external snapshot does not expose live simulation pages, invalid slots or mutable refs.
+
+Illustrative internal structure: List<List<SpaceObjectSnapshot>> (an array of lists is equally suitable). Each inner list can be preallocated to PAGE_SIZE (128); its Count is the actual number of valid entries. Prepare or resize the outer collection and its buckets on the owner thread before parallel work. Reuse capacity across ticks. Empty or missing pages contribute empty buckets; clear stale counts even when a page is skipped. Trim/reclaim unused buckets only when the buffer is exclusively owned.
+
+During Parallel.For, each page iteration exclusively writes its corresponding bucket, irrespective of which ThreadPool worker executes it. Workers may process multiple pages, and the calling thread may participate. No per-object lock, shared append counter, dedicated thread per page or concatenation is needed. Copy after that object's final state for the tick is available; when physics uses multiple dependent phases, export only after the last relevant phase.
+
+~~~csharp
+// Illustrative planned code; writeBuckets belongs exclusively to this tick.
+Parallel.For(0, spaceObjects.Count, pageIndex =>
+{
+    var bucket = writeBuckets[pageIndex];
+    bucket.Clear();
+    var page = spaceObjects[pageIndex];
+    if (page is null || page.slotsTaken == 0)
+        return;
+
+    for (int i = 0; i < PAGE_SIZE; i++)
+    {
+        ref SpaceObject obj = ref page.Array[i];
+        if (!obj.isValid)
+            continue;
+        UpdateObject(ref obj, deltaTime);
+        bucket.Add(CreateSnapshot(in obj));
+    }
+});
+// All workers have joined; publish the entire bucket collection with its tick.
+~~~
+
+Godot traverses the read-only outer collection and each inner bucket, consuming only valid object snapshots. It matches objects by stable ID, never by bucket position. There is no flattening pass, index bucket, full page copy or validity check on the consumer side. Publish the entire completed collection with tick/time metadata using synchronized ownership transfer. Expose read-only views or leases rather than mutable List instances. The writer must not clear, resize or reuse a collection or any of its inner buckets while a reader holds it, including the previous snapshot retained for interpolation. Reuse complete buffer sets only after release; exact pool size and exhaustion policy remain open. Do not publish partially filled buckets on worker failure.
+
+With p directory entries, a nonempty pages, B slots per page and k valid objects, fused construction adds O(k) value writes and O(p) bucket bookkeeping to the existing O(p + a * B) scan. Consumer traversal is O(p + k) if empty buckets are retained; a compact outer view could reduce empty-bucket overhead later. Publication can be O(1) by transferring a prepared collection reference, excluding synchronization. Reserved capacity can exceed k (up to B per retained bucket); no steady-state list growth is required once capacity is sufficient. Parallel.For reuses .NET ThreadPool scheduling, but scheduling overhead remains and parallel execution is not guaranteed to beat sequential work. Benchmark both paths and snapshot memory/latency before optimizing.
+
+Tests: sparse and empty pages, cleanup and page recreation, exactly one snapshot entry per valid ID, no stale entries after deletion, sequential/parallel equivalence, publication after all workers finish, and slow-reader/interpolation buffer lifetime.
+
 ## Planned: gravity, coordinates and integration
 
 Start with a dominant gravitational source per object, with stable append-only celestial sources where practical; avoid naive all-pairs gravity. Stable parent IDs can represent relationships, with explicit detach/reparent behavior on deletion. No gravity, parent/child storage or integration exists yet.
@@ -291,7 +322,7 @@ Orbitum should provide physical snapshots and IDs; Godot owns local gameplay, co
 - A returned ref can refer to a recycled slot or keep a released page alive. Persist IDs instead, and validate identity when re-resolving. A generational handle system is not implemented.
 - Negative indices are explicitly outside the current internal contract; guarding them is an optional hardening step.
 - The public validity flag and page counters rely on caller discipline. Protect lifecycle invariants and avoid duplicate recycling. The private explicit-ID overload would need validation and counter reconciliation if exposed for loading/replication.
-- Vector3df.Zero currently returns Vector3d, not Vector3df. Core.GlobalStatus is non-nullable but not initialized until Init(); review nullable warnings. These observations are not code changes.
+- Vector3df.Zero currently returns Vector3d, not Vector3df. These observations are not code changes.
 - Test empty and missing lookups, allocation across 128/129 boundaries, recycling the smallest free index, page release/recreation, unchanged surviving indices, duplicate removal, and stale-reference behavior.
 - Test delayed release and rapid occupancy oscillation; then compare sequential/parallel results and verify consistent gravity and external snapshots.
 - Measure dense/sparse scans, allocator churn, GC, tick latency and scaling. No performance result is claimed yet.

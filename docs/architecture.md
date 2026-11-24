@@ -1,11 +1,11 @@
 # Architecture — current foundation and target design
 
-> Documented by ChatGPT (OpenAI) from the owner's decisions and a review of the repository on 2026-11-24. Implemented means present in source, not independently built or tested.
+> Documented by ChatGPT (OpenAI) from the owner's decisions and a partial review of the repository on 2026-11-25. Implemented means present in source, not independently built or tested.
 
 ## Current state
 
-- **Orbitum (C#):** core initialization and custom logging interface; paged object storage, monotonic object IDs, indexed lookup, creation and removal. No simulation tick or physics integration yet.
-- **Godot:** `SpaceEngine` is a node that initializes `Orbitum.Core.Core` and adapts the logger to Godot. It does not yet instantiate or drive the simulation.
+- **Orbitum (C#):** core initialization and custom logging interface; paged object storage, monotonic object IDs, indexed lookup, creation and removal. Manual externally requested tick skeleton and cleanup method exist; no physics integration or scheduled cleanup yet.
+- **Godot:** `SpaceEngine` is a node that initializes `Orbitum.Core.Core` and adapts the logger to Godot. It starts the simulation thread in _Ready and requests ticks on non-repeated Space key presses.
 - **Networking and persistence:** design only. No transport, state replication or save/load implementation is present in the reviewed source.
 
 Orbitum is currently source-separated under `src/Orbitum`, not a separately built library. Its source uses no Godot APIs. The intended dependency direction is Godot -> Orbitum, never the reverse.
@@ -32,6 +32,8 @@ Use a reusable tagged command buffer as the planned mutation boundary: Godot sup
 
 The chosen scheduling model is a dedicated Orbitum owner thread that waits for external fixed-step requests (initially Godot's physics callback). Requests carry owned command batches and enter a bounded queue; rendering does not block on routine completion. Godot consumes timestamped snapshots and interpolates presentation independently. A headless host or independent clock can replace Godot as the requester. See [thread scheduling and snapshots](orbitum/architecture.md#planned-externally-clocked-simulation-thread) for ownership, backpressure and overload policy.
 
+Rendering snapshots will use [page-local reusable buckets](orbitum/architecture.md#planned-page-local-rendering-snapshot-buckets): compact value copies of valid objects only, published as a whole after all workers join, without flattening or exposing live pages.
+
 Define one authority per physical state; avoid double integration when local physics feeds impulses back into the simulation. Multiplayer should eventually preserve this boundary: Orbitum replicates physical state, Godot replicates gameplay state, with shared object IDs. Start with a single authoritative host; see [networking](networking.md).
 
 ## Coordinates and time
@@ -42,7 +44,7 @@ Expose nearby/far queries. The planned hybrid physics model uses Dynamic Mode (f
 
 ## Next work
 
-1. Delayed page cleanup, lifecycle tests and storage invariants.
+1. Schedule the existing cleanup method, lifecycle tests and storage invariants.
 2. Basic tagged command buffer, dedicated externally clocked simulation thread, bounded request handoff, sequential fixed-step movement and interpolated Godot visualization without gravity.
 3. Page-parallel physics, gravity and full Velocity Verlet, Keplerian propagation, rotation/relative output and local physics bridge; build a playable local scenario incrementally.
 4. Save/load and multiplayer prototype, followed by profiling-led improvements.

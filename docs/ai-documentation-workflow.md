@@ -17,6 +17,8 @@ Command architecture update (2026-11-24): partial review at source head e9bf5deb
 
 Thread scheduling design update (2026-11-24): partial review at source head aa0d90f3359b6a72896915f123d229998cbef276; reviewed relevant simulation source, Godot bridge/configuration, command architecture, physics, networking and roadmap. Comparison against the global checkpoint contained documentation-only changes. Global checkpoint retained; no build, tests or benchmarks performed.
 
+Snapshot bucket design update (2026-11-25): partial review at source head 2f4af155de7d39203c00c5843140fc3975554344; compared against the global checkpoint and inspected Core, Simulation, SpaceEngine and relevant architecture/roadmap. Recorded the manual tick prototype, unscheduled cleanup method and planned page-local snapshot buckets. Global checkpoint retained; no build, tests or benchmarks performed.
+
 ## Incremental update procedure
 
 1. Resolve the requested branch (default: main) to an immutable head SHA before reading. Read this runbook and existing relevant documentation.
