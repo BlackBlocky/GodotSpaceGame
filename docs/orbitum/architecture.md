@@ -278,6 +278,65 @@ Illustrative internal structure: List<List<SpaceObjectSnapshot>> (an array of li
 
 During Parallel.For, each page iteration exclusively writes its corresponding bucket, irrespective of which ThreadPool worker executes it. Workers may process multiple pages, and the calling thread may participate. No per-object lock, shared append counter, dedicated thread per page or concatenation is needed. Copy after that object's final state for the tick is available; when physics uses multiple dependent phases, export only after the last relevant phase.
 
+
+### Visual overview
+
+```mermaid
+flowchart TB
+    subgraph Storage["Orbitum — internal page storage"]
+        direction LR
+        subgraph P0["Page 0"]
+            direction LR
+            A0["0"] ~~~ A1["1"] ~~~ A2["2"] ~~~ A3["3"] ~~~ A4["4"] ~~~ A5["5"]
+        end
+        subgraph P1["Page 1"]
+            direction LR
+            B0["6"] ~~~ B1["7"] ~~~ B2["8"] ~~~ B3["9"] ~~~ B4["10"] ~~~ B5["11"]
+        end
+        subgraph P2["Page 2"]
+            direction LR
+            C0["12"] ~~~ C1["13"] ~~~ C2["14"] ~~~ C3["15"] ~~~ C4["16"] ~~~ C5["17"]
+        end
+    end
+
+    P0 --> W0["Update + copy valid objects"]
+    P1 --> W1["Update + copy valid objects"]
+    P2 --> W2["Update + copy valid objects"]
+
+    subgraph Snapshot["SimulationSnapshot — collection of page-local lists"]
+        direction LR
+        subgraph S0["Bucket 0"]
+            direction LR
+            D0["0"] ~~~ D2["2"] ~~~ D3["3"] ~~~ D5["5"]
+        end
+        subgraph S1["Bucket 1"]
+            direction LR
+            E0["6"] ~~~ E3["9"] ~~~ E5["11"]
+        end
+        subgraph S2["Bucket 2"]
+            direction LR
+            F1["13"] ~~~ F3["15"]
+        end
+    end
+
+    W0 --> S0
+    W1 --> S1
+    W2 --> S2
+    S0 --> J["All Parallel.For iterations completed"]
+    S1 --> J
+    S2 --> J
+    J --> G["Godot main thread — read-only snapshot + tick/time"]
+
+    classDef valid fill:#237a57,stroke:#52b788,color:#fff
+    classDef invalid fill:#4b5563,stroke:#9ca3af,color:#fff,stroke-dasharray: 4 3
+    classDef work fill:#234b78,stroke:#76a9df,color:#fff
+    class A0,A2,A3,A5,B0,B3,B5,C1,C3,D0,D2,D3,D5,E0,E3,E5,F1,F3 valid
+    class A1,A4,B1,B2,B4,C0,C2,C4,C5 invalid
+    class W0,W1,W2,J,G work
+```
+
+Green cells represent valid objects; dashed grey cells represent invalid slots. Slot numbers are illustrative labels, not stable object IDs; each example page shows six slots instead of the actual 128. The three page jobs are scheduled by Parallel.For, not bound to dedicated threads. Only nine valid objects are copied into the three compact buckets. The collection is published as a whole after all jobs complete, without concatenation. Godot reads a leased or immutable snapshot, never the live page storage.
+
 ~~~csharp
 // Illustrative planned code; writeBuckets belongs exclusively to this tick.
 Parallel.For(0, spaceObjects.Count, pageIndex =>
