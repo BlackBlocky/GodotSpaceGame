@@ -103,7 +103,7 @@ void Step(ref DynamicState s, double t, double dt)
 }
 ~~~
 
-The first step computes a0; subsequent steps can reuse the previous a1, so one new acceleration evaluation per step is sufficient when endpoint inputs are unchanged. Invalidate the cache if a command, thrust, orientation, parent or mass changes the acceleration at the current endpoint. Evaluate moving parent states at both times from consistent snapshots. For constant thrust over a step, use that same prescribed thrust in both kicks; split steps at known discontinuities if needed. Apply instantaneous impulses at defined tick boundaries. If drag or other velocity-dependent forces are introduced, use an appropriate extended or alternative integrator.
+The first step computes a0; subsequent steps can reuse the previous a1, so one new acceleration evaluation per step is sufficient when endpoint inputs are unchanged. External acceleration commands are step-local and additive; absence of a command in the next step clears external acceleration and invalidates a cached total if it changed. Invalidate the cache if a command, thrust, orientation, parent or mass changes the acceleration at the current endpoint. Evaluate moving parent states at both times from consistent snapshots. For constant thrust over a step, use that same prescribed thrust in both kicks; split steps at known discontinuities if needed. Apply instantaneous impulses at defined tick boundaries. If drag or other velocity-dependent forces are introduced, use an appropriate extended or alternative integrator.
 
 The tick rate remains open. Choose dt from convergence tests, shortest expected orbital timescales and close-approach requirements; smaller steps improve accuracy but increase cost. Avoid replacing many Dynamic steps with one huge step during time warp. Limit warp or substep active motion.
 
@@ -221,8 +221,10 @@ For multiplayer, the authoritative host owns simulation time, mode transitions a
 
 ## 8. Implementation order and acceptance tests
 
+The initial command-driven movement milestone deliberately excludes gravity and Keplerian transitions. See [tagged simulation commands](architecture.md#planned-tagged-simulation-commands-and-command-buffer) for the command buffer, lifetime and sequential dispatch policy. Object-local external acceleration is transformed at command execution and held constant over the step initially. Add central gravity internally later; the public command API need not change.
+
 1. Extend Vector3d with tested arithmetic, dot/cross/norm and finite checks; define coordinate/time/parent conventions.
-2. Implement dominant-source gravity, fixed step and Velocity Verlet with acceleration cache invalidation.
+2. Implement basic tagged commands, sequential fixed-step constant-acceleration movement and a Godot visualization. Then add page-parallel execution, dominant-source gravity and full Velocity Verlet with acceleration cache invalidation.
 3. Implement bound-orbit state conversion and propagation, including circular/equatorial handling. Choose canonical epoch representation and explicit unsupported-orbit policy.
 4. Implement transitions, configurable quiet interval and collision/interaction activation. Add parent/event handling and unified state queries.
 5. Integrate observer-relative output, local Godot handoff, persistence, and eventually networking/time warp. Profile before optimizing storage and scheduling.

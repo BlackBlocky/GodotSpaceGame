@@ -92,6 +92,96 @@ The current immediate release can thrash when object counts alternate around a p
 
 A TODO is placed at the current release site. This change is not implemented by this documentation update.
 
+## Planned: tagged simulation commands and command buffer
+
+The public simulation boundary should accept a batch of commands at the start of each physics tick. Godot, tests and eventually the authoritative multiplayer host supply inputs; Orbitum owns state mutation and returns published results. Keep the existing lifecycle and mutable-ref APIs as internal/bootstrap mechanisms until a safe public command/query boundary is implemented. Do not expose recyclable slot indices as object identities.
+
+### Representation and extensibility
+
+Use a tagged value type rather than a heterogeneous list of interface implementations. This avoids boxing individual struct commands and permits contiguous storage. The command type selects the operation and, if necessary, the type of additional payload. Example API and layout (illustrative, not implemented):
+
+~~~csharp
+public enum CommandType : byte
+{
+    Invalid = 0,
+    Accelerate,
+    Teleport,
+    SetVelocity,
+    RemoveObject,
+    // Future:
+    SpawnObject,
+    SetOrbit
+}
+
+internal struct SimulationCommand
+{
+    public CommandType Type;
+    public ulong ObjectId;
+    public Vector3d Vector;
+    public int PayloadIndex;
+}
+~~~
+
+| Command | Inline Vector | PayloadIndex |
+| --- | --- | --- |
+| Accelerate | Object-local acceleration in m/s² | -1 |
+| Teleport | World position in metres | -1 |
+| SetVelocity | World velocity in m/s | -1 |
+| RemoveObject | Unused | -1 |
+| SpawnObject (future) | Unused | Index in spawn payloads |
+| SetOrbit (future) | Unused | Index in orbit payloads |
+
+The first implementation needs only the tag, object ID and inline vector; add PayloadIndex and typed payload storage when a complex command is actually introduced. The eventual layout above is a candidate, not a fixed binary ABI. Use an invalid zero tag and initialize unused payload indices to -1 through controlled construction; default structs otherwise contain zero. Measure actual size/padding rather than assuming packed layout.
+
+The reusable CommandBuffer owns a List<SimulationCommand> and, as needed, separate typed List<OrbitPayload>, List<SpawnPayload>, etc. Payloads should be value types without managed references where practical. A payload index is a logical reference to a zero-based element within the buffer, not an address. The CommandType already identifies the correct typed array: only **one** PayloadIndex is needed. For example, SetOrbit(index=0) refers to orbitPayloads[0], whereas SpawnObject(index=0) refers to spawnPayloads[0]. No second array-selector index, raw pointer, unsafe dereferencing, generic byte arena or custom allocator is required.
+
+~~~csharp
+// Conceptual CommandBuffer method, once orbit payloads exist.
+public void SetOrbit(ulong id, OrbitPayload orbit)
+{
+    int index = orbitPayloads.Count;
+    orbitPayloads.Add(orbit);
+    commands.Add(new SimulationCommand
+    {
+        Type = CommandType.SetOrbit,
+        ObjectId = id,
+        PayloadIndex = index
+    });
+}
+~~~
+
+Dispatch with a switch on Type; validate the payload index against the matching list before accessing it. Typed public helper methods construct valid entries and hide internal storage and payload indices. Store commands in insertion order. The lists can grow without invalidating logical indices, provided entries are not reordered or removed independently. Clear all lists together after the synchronous tick has returned and readers have finished; retain capacity for reuse. No allocation-free guarantee is made until measured (growth, logging and other work can allocate). Do not retain a payload index outside its buffer/batch or store it as persistent object state. No concurrent edits to a submitted buffer; a producer must wait or use a separately owned buffer.
+
+### Public API and tick semantics
+
+~~~csharp
+// Illustrative caller code; method names/signatures may evolve.
+commands.Accelerate(50, localAcceleration);
+commands.Teleport(72, worldPosition);
+commands.SetVelocity(72, worldVelocity);
+simulation.PhysicsTick(dt, commands);
+commands.Clear();
+~~~
+
+- Commands are consumed in insertion order by the single simulation owner before any physics workers start. Do not parallelize command processing initially: commands may target the same object, and spawn/remove operations change the dictionary, pages and recycling queue.
+- Resolve targets by stable ulong ID through objectIdToIndex, then validate existence and slot identity. Never write to the shared invalidObject dummy. Invalid IDs, unknown tags, malformed payloads and nonfinite vectors must be rejected/reported rather than corrupting state. Proposed policy: reject an invalid command individually and continue the batch; results/events report failures. Exact result API remains open.
+- Acceleration commands apply only to the current fixed step, not indefinitely. Multiple acceleration commands for an object add together. No command in a subsequent step means zero **external** acceleration, not zero velocity or zero gravitational acceleration. Use a separate tick-local external accumulator (or a timestamped/sparse equivalent), not the cached total acceleration from the integrator. Reset it between steps and on slot reuse.
+- Accelerate initially uses object-local axes. Transform the vector by the object's normalized orientation at command execution into the simulation's inertial frame; keep that world acceleration constant over the step in the first implementation. Document the forward-axis convention and test rotation; a future ReferenceFrame.Local/World option can support explicitly inertial inputs. An acceleration is not a force or an instantaneous velocity impulse.
+- Teleport changes position at the tick boundary; preserve velocity by default unless a separate SetVelocity command changes it. SetVelocity replaces the velocity. Both invalidate any old orbit and acceleration cache; if previously Keplerian, sample the outgoing state at the current time and enter Dynamic before applying the edit. Future SetOrbit explicitly replaces the trajectory at the boundary and may intentionally change position/velocity; validate its parent/epoch and clear superseded pending motion inputs as appropriate.
+- RemoveObject removes the ID and discards pending acceleration for that object. Later commands for that removed ID are invalid, even if its slot has been reused. Future SpawnObject uses a typed payload and reports the allocated stable ID; do not require a caller to guess the allocator's next ID. Define same-batch spawn referencing and conflicting SetOrbit/acceleration semantics before adding those features.
+- After processing, freeze tick inputs and snapshots, then integrate each Dynamic object once using the combined external and internal accelerations. Publish consistent results after workers join. A nonzero external acceleration activates Dynamic Mode before application; Keplerian objects without disturbances need no per-tick integration. The batch is not a transaction with automatic rollback. Do not replay one-shot commands implicitly across substeps or catch-up ticks; continuous acceleration must be supplied for each intended step.
+
+For C commands, routing costs average O(C) for existing-object lookups plus the actual command operations (including lifecycle costs). No object should scan the whole command list. Use the existing page storage and choose the accumulator layout by measurement; no parallel command execution or per-object heap allocation is necessary for this design.
+
+### Incremental implementation and verification
+
+1. Add basic tagged commands and reusable buffer, with single-threaded dispatch and object-local acceleration. Implement the sequential fixed-step movement test without gravity: position += velocity * dt + acceleration * (0.5 * dt²); velocity += acceleration * dt. This is the constant-acceleration specialization of Velocity Verlet.
+2. Render moving objects in Godot (e.g. a test population of 1,000 objects), using Orbitum as the authority. Verify known trajectories, constant velocity after commands stop, multiple acceleration commands, rotated local axes, invalid/removed IDs, ordering and slot reuse. Add a fixed simulation clock and page-parallel execution once sequential correctness is established.
+3. Add internal gravity and full Velocity Verlet with endpoint acceleration evaluation and cache invalidation. Later add Keplerian transitions and typed payload lists for commands such as SetOrbit and SpawnObject. See [physics](physics.md).
+4. Test payload bounds and type routing, reused buffers and no stale payload references. Compare sequential/parallel physics outcomes; benchmark allocation and command dispatch under representative loads. No implementation or performance result is claimed.
+
+Commands also provide a future foundation for recording/replaying tick inputs and authoritative network requests. Serialize explicit command fields and typed payload data, never raw memory, local payload indices alone or pointers. Host-side validation, permission checks, stable ordering, tick IDs and initial state are required; command ordering by itself does not guarantee bitwise determinism across platforms.
+
 ## Planned: fixed-step parallel simulation
 
 Use page-sized work items as the default scheduling unit. A page is both a storage container and a contiguous work package. No per-object lookup, sorting or temporary object list is needed for tick iteration.
@@ -119,7 +209,7 @@ Parallel.For uses worker scheduling rather than creating a thread per page. A wo
 
 ### Tick phases and thread safety
 
-1. **Preparation (single owner):** drain queued external commands, allocate/remove/reparent objects, perform cleanup, prepare a consistent read-only gravity/reference snapshot.
+1. **Preparation (single owner):** process the tagged command buffer sequentially in insertion order; allocate/remove/reparent objects, perform cleanup, freeze external acceleration inputs and prepare a consistent read-only gravity/reference snapshot.
 2. **Calculation (parallel workers):** update only assigned objects. Do not mutate the page directory, ID dictionary, IndexQueue, occupancy counts or object lifecycle. Shared physical inputs must be stable for the tick.
 3. **Publication (single owner):** wait for all workers, publish consistent results and events to Godot/network readers.
 

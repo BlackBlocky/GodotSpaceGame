@@ -10,6 +10,8 @@ The intended hybrid design gives the authoritative Orbitum host responsibility f
 
 A session host is authoritative. Clients submit commands and receive snapshots/events. Use a transport abstraction rather than embedding socket details in gameplay logic.
 
+The planned [tagged simulation command buffer](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer) is a host-internal batch representation, not a network wire format. Serialize command tags, stable IDs, tick/sequence metadata and actual typed payload fields explicitly. Validate permission, target, ordering and values before adding requests to the host's sequential command phase. Privileged commands such as Teleport, SpawnObject or SetOrbit are not automatically allowed for clients.
+
 ## Connectivity
 
 1. A public rendezvous service authenticates peers and exchanges observed UDP endpoints (consider ICE/STUN instead of inventing a protocol).

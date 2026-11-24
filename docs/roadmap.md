@@ -17,13 +17,15 @@
 - [ ] Measure allocation churn and memory behavior at different page sizes.
 
 ## M2 — Orbitum simulation and large-world foundation
-- [ ] Fixed timestep; page-based parallel work using Parallel.For with single-threaded mutation boundaries.
+- [ ] Basic tagged command buffer; sequential ordered dispatch, stable-ID validation and per-tick object-local acceleration. See [command architecture](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer).
+- [ ] Sequential fixed-step constant-acceleration movement (Velocity Verlet specialization) and first Godot visualization without gravity.
+- [ ] Fixed simulation clock; page-based parallel work using Parallel.For with single-threaded mutation boundaries.
 - [ ] Stable gravity sources, parent relationships and dominant-source gravitational integration.
 - [ ] Dynamic Mode: fixed-step Velocity Verlet, force/acceleration cache, rotation integration and numerical error tolerances.
 - [ ] Keplerian Mode: orbital conversion and epoch-based propagation; circular/equatorial handling and explicit unsupported trajectory policy.
 - [ ] Hybrid mode transitions, ten-second configurable quiet interval, interaction activation/hysteresis and orbit-stability tests. See [Orbitum physics](orbitum/physics.md).
 - [ ] Observer-relative coordinates, Godot origin rebasing, and nearby/far queries.
-- [ ] State publication and command processing; validate consistent reads and independent writes.
+- [ ] State publication, typed extended command payloads when needed (one index selected by tag); validate consistent reads, ordering, buffer lifetime and independent writes.
 - [ ] Benchmark sequential/parallel modes and page sizes (e.g. 64–1024); decide automatic threshold from measurements.
 
 ## M3 — Local vertical slice

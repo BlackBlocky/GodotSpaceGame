@@ -13,6 +13,8 @@ The checkpoint identifies the exact repository snapshot inspected, not a promise
 
 Physics design update (2026-11-24): partial review at source head e3c752d092e0be28db0212ab180b016a63c5e404; inspected relevant Orbitum storage, architecture and roadmap, and the comparison against the prior checkpoint (only documentation workflow additions). Global full-review checkpoint retained; no build or tests performed.
 
+Command architecture update (2026-11-24): partial review at source head e9bf5deb96e52a9fc19ac267ee8d4978a21fdf56; reviewed relevant Orbitum storage, architecture, physics, networking and roadmap. Comparison against the global checkpoint contained documentation-only changes. Global checkpoint retained; no build, tests or benchmarks performed.
+
 ## Incremental update procedure
 
 1. Resolve the requested branch (default: main) to an immutable head SHA before reading. Read this runbook and existing relevant documentation.

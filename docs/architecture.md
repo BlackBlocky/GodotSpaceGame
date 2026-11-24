@@ -28,6 +28,8 @@ Orbitum simulation -> paged world state
 Godot presentation
 ```
 
+Use a reusable tagged command buffer as the planned mutation boundary: Godot supplies ordered commands (including object-local acceleration), Orbitum validates and processes them sequentially before page-parallel physics, then publishes results. See [Orbitum command architecture](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer).
+
 Define one authority per physical state; avoid double integration when local physics feeds impulses back into the simulation. Multiplayer should eventually preserve this boundary: Orbitum replicates physical state, Godot replicates gameplay state, with shared object IDs. Start with a single authoritative host; see [networking](networking.md).
 
 ## Coordinates and time
@@ -39,8 +41,8 @@ Expose nearby/far queries. The planned hybrid physics model uses Dynamic Mode (f
 ## Next work
 
 1. Delayed page cleanup, lifecycle tests and storage invariants.
-2. Fixed-step page-parallel tick, consistent gravity reads and command boundaries.
-3. Rotation/position integration and relative output; Godot physics bridge and playable local scenario.
+2. Basic tagged command buffer, sequential fixed-step constant-acceleration movement and Godot visualization without gravity.
+3. Page-parallel physics, gravity and full Velocity Verlet, Keplerian propagation, rotation/relative output and local physics bridge; build a playable local scenario incrementally.
 4. Save/load and multiplayer prototype, followed by profiling-led improvements.
 
 Tick rate, page-size optimum, detailed propagator representation, standalone packaging, export targets, collision handoff and persistence format remain open. See the [roadmap](roadmap.md).
