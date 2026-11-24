@@ -1,14 +1,10 @@
 namespace Orbitum.Core;
 
-public class Core
+public class Core(ILogger logger)
 {
-    private readonly ILogger logger;
+    private readonly ILogger logger = logger;
     public string GlobalStatus {
         get; private set;
-    }
-
-    public Core(ILogger logger) {
-        this.logger = logger;
     }
 
     public void Init()

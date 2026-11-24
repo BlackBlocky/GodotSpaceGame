@@ -6,13 +6,13 @@ using Orbitum;
 
 public class SpaceEngineLogger : ILogger {
     public void Info(string message)
-        => GD.Print(message);
+        => GD.Print("Orbitum: " + message);
 
     public void Warning(string message)
-        => GD.PushWarning(message);
+        => GD.PushWarning("Orbitum: " + message);
 
     public void Error(string message)
-        => GD.PushError(message);
+        => GD.PushError("Orbitum: " + message);
 }
 
 public partial class SpaceEngine : Node
