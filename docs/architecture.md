@@ -21,8 +21,8 @@ Start with a fixed simulation tick and interpolated rendering. For distant objec
 
 ```text
 Godot game -> simulation interface -> world state
-           -> presentation         -> local physics bridge
-           -> networking interface -> transport (later)
+		   -> presentation         -> local physics bridge
+		   -> networking interface -> transport (later)
 ```
 
 Begin with a single-process, single-authority simulation. Preserve object IDs and command interfaces so distributed authority can be explored later without requiring it now.
