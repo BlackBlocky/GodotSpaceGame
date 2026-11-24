@@ -16,7 +16,9 @@ public class Simulation(ILogger logger)
     private readonly ILogger logger = logger;
 
     private ulong idCounter = 1;
-    private const int PAGE_SIZE = 128;
+    public const int CLEANUP_INTERVALL_SECONDS = 32;
+
+    public const int PAGE_SIZE = 128;
     private readonly IndexQueue indexQueue = new();
     private readonly List<ArrayPage<SpaceObject>?> spaceObjects = new(1);
     private readonly Dictionary<ulong, int> objectIdToIndex = new(PAGE_SIZE);
@@ -48,6 +50,9 @@ public class Simulation(ILogger logger)
         int page = targetIndex / PAGE_SIZE;
         int pageIndex = targetIndex % PAGE_SIZE;
 
+        // IndexQueue always returns the smallest available index.
+        // Therefore, a new page can only be allocated directly after
+        // the last existing page, even after cleanup has trimmed the list.
         if (page >= spaceObjects.Count) spaceObjects.Add(new ArrayPage<SpaceObject>(PAGE_SIZE));
         if (spaceObjects[page] == null) spaceObjects[page] = new ArrayPage<SpaceObject>(PAGE_SIZE);
 
@@ -71,7 +76,8 @@ public class Simulation(ILogger logger)
     }
 
     // Non-Thread Safe!
-    public void RemoveSpaceObjectById(ulong id) {
+    public void RemoveSpaceObjectById(ulong id)
+    {
         if (objectIdToIndex.TryGetValue(id, out int index))
         {
             // Note: Because we FOUND the id of the SpaceObject, we KNOW that is must exists
@@ -84,15 +90,28 @@ public class Simulation(ILogger logger)
             indexQueue.Recycle(index);
             objectIdToIndex.Remove(id);
 
-            // Page cleanup
-            // TODO: Delay release of empty pages until they have stayed empty for a configurable
-            // interval. Run cleanup between ticks, and reset the empty timer when a page is reused.
-            // Skip empty retained pages during updates to avoid allocation thrashing at page boundaries.
             currentPage.slotsTaken--;
-            if (currentPage.slotsTaken == 0) spaceObjects[page] = null;
-
         }
         else logger.Error($"Tried to remove SpaceObject with id {id}, but it doesnt exist");
+    }
+
+    // Non-thread safe!
+    private void Cleanup() {
+        // Nullize unsued pages
+        for (int i = 0; i < spaceObjects.Count; i++)
+        {
+            if (
+                spaceObjects[i] != null &&
+                spaceObjects[i]!.slotsTaken == 0
+            ) spaceObjects[i] = null;
+        }
+
+        // Remove trailing null entries without shifting occupied pages.
+        // Recycled indices remain valid because IndexQueue always
+        // returns the smallest available index first.
+        while ((spaceObjects.Count > 0) && (spaceObjects[^1] == null)) {
+            spaceObjects.RemoveAt(spaceObjects.Count - 1);
+        }
     }
 
 }
