@@ -4,10 +4,14 @@
 
 ## Layers
 
-- **Simulation core:** persistent object IDs, simulation clock, positions, velocities, trajectories and commands. No dependency on Godot scene nodes.
+- **Simulation core (Orbitum, C#):** persistent object IDs, simulation clock, positions, velocities, trajectories and commands. No dependency on Godot scene nodes.
 - **Game layer (Godot):** input, rendering, audio, interaction and local collision physics.
 - **Networking:** transport-independent messages and replication; added after a local prototype.
 - **Persistence:** versioned world snapshots; start with a simple local save.
+
+## Orbitum architecture
+
+The planned simulation storage uses fixed-size pages, recycled slots, stable object identities and a page-level priority queue that preferentially fills earlier pages. Parallel fixed-step updates and safe tick boundaries are part of the design. See [Orbitum architecture](orbitum/architecture.md) for the detailed decision, invariants and validation plan.
 
 ## Coordinates and time
 
@@ -29,7 +33,7 @@ Begin with a single-process, single-authority simulation. Preserve object IDs an
 
 ## Open questions
 
-- C# versus GDScript or a standalone native library; export compatibility.
+- C# export compatibility and packaging of the independent Orbitum core.
 - Coordinate precision and origin rebasing strategy.
 - Orbital mechanics fidelity versus gameplay accessibility.
 - Tick rate, persistence format and collision handoff.
