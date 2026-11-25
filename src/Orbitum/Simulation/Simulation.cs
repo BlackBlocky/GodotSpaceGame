@@ -30,7 +30,7 @@ public class Simulation(ILogger logger)
     // ================= Source =================
 
     private SpaceObject invalidObject = default;
-    private ref SpaceObject GetSpaceObjectByIndex(int index)
+    public ref SpaceObject GetSpaceObjectByIndex(int index)
     {
         int page = index / PAGE_SIZE;
         int pageIndex = index % PAGE_SIZE;
@@ -79,6 +79,16 @@ public class Simulation(ILogger logger)
             return ref GetSpaceObjectByIndex(index);
         }
         return ref invalidObject;
+    }
+
+
+    // Returns -1 if object doesnt exists
+    public int GetSpaceObjectIndexById(ulong id) {
+        if (objectIdToIndex.TryGetValue(id, out int index))
+        {
+            return index;
+        }
+        return -1;
     }
 
     // Non-Thread Safe!

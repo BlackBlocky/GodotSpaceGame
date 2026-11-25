@@ -16,6 +16,7 @@ public class Core(ILogger logger)
     private readonly CancellationTokenSource cancellation = new();
 
     private readonly Simulation simulation = new(logger);
+    public readonly CommandManager command = new(logger);
 
     private void Init()
     {
