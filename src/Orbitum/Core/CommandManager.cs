@@ -51,62 +51,78 @@ public class CommandManager(ILogger logger)
         public readonly double mass = mass;
     }
 
-    private readonly List<SpawnObjectPayloadStruct> spawnObjectPayload = new(64); // contains spawn data
-
-
     // ======== Logic =========
 
-    private readonly List<SimulationCommand> commandList = new(64);
+    private readonly object commandLock = new();
+    private readonly object processLock = new();
+
+    private List<SimulationCommand> pendingCommands = new(64);
+    private List<SpawnObjectPayloadStruct> pendingSpawnPayloads = new(64); // contains spawn data
+
+    private List<SimulationCommand> processingCommands = new(64);
+    private List<SpawnObjectPayloadStruct> processingSpawnPayloads = new(64);
 
     // Not-thread safe!! Should only be called by the engine!
     internal void ProcessCommands(Simulation.Simulation simulation)
     {
-        foreach (SimulationCommand cmd in commandList)
+        lock(processLock)
         {
-            switch (cmd.Type)
+            lock (commandLock) {
+                if (pendingCommands.Count == 0)
+                        return; // Skip this whole function if there is nothing to do (very likely)
+
+                // Swap lists
+                (pendingCommands, processingCommands) = (processingCommands, pendingCommands);
+                (pendingSpawnPayloads, processingSpawnPayloads) = (processingSpawnPayloads, pendingSpawnPayloads);
+
+                ClearPendingBuffers();
+            }
+
+            foreach (SimulationCommand cmd in processingCommands)
             {
-                case CommandType.AccelerateGlobal:
-                    CommandAccelerateGlobal(cmd, simulation);
-                    break;
+                switch (cmd.Type)
+                {
+                    case CommandType.AccelerateGlobal:
+                        CommandAccelerateGlobal(cmd, simulation);
+                        break;
 
-                case CommandType.AccelerateRelative:
-                    CommandAccelerateRelative(cmd, simulation);
-                    break;
+                    case CommandType.AccelerateRelative:
+                        CommandAccelerateRelative(cmd, simulation);
+                        break;
 
-                case CommandType.Teleport:
-                    CommandTeleport(cmd, simulation);
-                    break;
+                    case CommandType.Teleport:
+                        CommandTeleport(cmd, simulation);
+                        break;
 
-                case CommandType.SetVelocity:
-                    CommandSetVelocity(cmd, simulation);
-                    break;
+                    case CommandType.SetVelocity:
+                        CommandSetVelocity(cmd, simulation);
+                        break;
 
-                case CommandType.SpawnObject:
-                    CommandSpawnObject(cmd, simulation);
-                    break;
+                    case CommandType.SpawnObject:
+                        CommandSpawnObject(cmd, simulation);
+                        break;
 
-                case CommandType.RemoveObject:
-                    CommandRemoveObject(cmd, simulation);
-                    break;
+                    case CommandType.RemoveObject:
+                        CommandRemoveObject(cmd, simulation);
+                        break;
 
-                case CommandType.SetOrbit:
-                    CommandSetOrbit(cmd, simulation);
-                    break;
+                    case CommandType.SetOrbit:
+                        CommandSetOrbit(cmd, simulation);
+                        break;
 
-                default:
-                    logger.Error($"Command {cmd.Type.ToString()} not implemented yet!");
-                    break;
+                    default:
+                        logger.Error($"Command {cmd.Type.ToString()} not implemented yet!");
+                        break;
+                }
             }
         }
-
-        Clear();
     }
 
-    private void Clear()
+    private void ClearPendingBuffers()
     {
-        commandList.Clear();
+        pendingCommands.Clear();
 
-        spawnObjectPayload.Clear();
+        pendingSpawnPayloads.Clear();
     }
 
     // ========= Command Processing ==========
@@ -148,7 +164,7 @@ public class CommandManager(ILogger logger)
     private void CommandSpawnObject(SimulationCommand cmd, Simulation.Simulation simulation)
     {
         // TODO: Interface that returns create job to a form of (jobID -> spaceObjectId)
-        SpawnObjectPayloadStruct spawnObjectPayloadStruct = spawnObjectPayload[cmd.PayloadIndex];
+        SpawnObjectPayloadStruct spawnObjectPayloadStruct = processingSpawnPayloads[cmd.PayloadIndex];
         simulation.AddSpaceObjet(
             spawnObjectPayloadStruct.pos,
             spawnObjectPayloadStruct.vel,
@@ -175,21 +191,44 @@ public class CommandManager(ILogger logger)
     // ========= Commands =========
 
     public void AccelerateGlobal(ulong objectId, Orbitum.Vector3d amount)
-        => commandList.Add(new SimulationCommand(CommandType.AccelerateGlobal, objectId, amount));
+    {
+        lock (commandLock)
+        {
+            pendingCommands.Add(new SimulationCommand(CommandType.AccelerateGlobal, objectId, amount));
+        }
+    }
 
     public void Teleport(ulong objectId, Orbitum.Vector3d position)
-        => commandList.Add(new SimulationCommand(CommandType.Teleport, objectId, position));
+    {
+        lock (commandLock)
+        {
+            pendingCommands.Add(new SimulationCommand(CommandType.Teleport, objectId, position));
+        }
+    }
 
     public void SetVelocity(ulong objectId, Orbitum.Vector3d velocity)
-        => commandList.Add(new SimulationCommand(CommandType.SetVelocity, objectId, velocity));
+    {
+        lock (commandLock)
+        {
+            pendingCommands.Add(new SimulationCommand(CommandType.SetVelocity, objectId, velocity));
+        }
+    }
 
     public void SpawnObject(ulong jobId, Vector3d pos, Vector3d vel, Quaternion rot, double mass)
     {
-        spawnObjectPayload.Add(new SpawnObjectPayloadStruct(jobId, pos, vel, rot, mass));
-        commandList.Add(new SimulationCommand(CommandType.SpawnObject, 0, Vector3d.Zero, spawnObjectPayload.Count - 1));
+        lock (commandLock)
+        {
+            pendingSpawnPayloads.Add(new SpawnObjectPayloadStruct(jobId, pos, vel, rot, mass));
+            pendingCommands.Add(new SimulationCommand(CommandType.SpawnObject, 0, Vector3d.Zero, pendingSpawnPayloads.Count - 1));
+        }
     }
 
     public void RemoveObject(ulong objectId)
-        => commandList.Add(new SimulationCommand(CommandType.RemoveObject, objectId));
+    {
+        lock (commandLock)
+        {
+            pendingCommands.Add(new SimulationCommand(CommandType.RemoveObject, objectId));
+        }
+    }
 
 }

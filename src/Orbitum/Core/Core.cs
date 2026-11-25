@@ -15,6 +15,8 @@ public class Core(ILogger logger)
     private readonly SemaphoreSlim tickSignal = new(0);
     private readonly CancellationTokenSource cancellation = new();
 
+    private readonly object simulationLock = new();
+
     private readonly Simulation simulation = new(logger);
     public readonly CommandManager command = new(logger);
 
@@ -28,6 +30,15 @@ public class Core(ILogger logger)
         tickSignal.Release();
     }
 
+    // Blocking: Doesnt run in simulation-thread!
+    public void ProcessCommandsOnly()
+    {
+        lock (simulationLock)
+        {
+            command.ProcessCommands(simulation);
+        }
+    }
+
     public void CoreSimulationLoop()
     {
         Init();
@@ -38,7 +49,11 @@ public class Core(ILogger logger)
             {
                 tickSignal.Wait(cancellation.Token);
 
-                simulation.DoTick(DELTA_TIME);
+                lock (simulationLock)
+                {
+                    command.ProcessCommands(simulation);
+                    simulation.DoTick(DELTA_TIME);
+                }
             }
         }
         catch (OperationCanceledException)
