@@ -74,17 +74,15 @@ Naive explicit Euler advances position using old velocity and then updates veloc
 Use **Velocity Verlet** as the baseline fixed-step integrator:
 
 $$
-\mathbf r_{n+1}=\mathbf r_n+\mathbf v_n\Delta t+
-\tfrac12\mathbf a_n\Delta t^2
+\mathbf{r}_{n+1}=\mathbf{r}_n+\mathbf{v}_n\Delta t+\frac{1}{2}\mathbf{a}_n\Delta t^2
 $$
 
 $$
-\mathbf a_{n+1}=\operatorname{Acceleration}(\mathbf r_{n+1},t_{n+1})
+\mathbf{a}_{n+1}=\operatorname{Acceleration}(\mathbf{r}_{n+1},t_{n+1})
 $$
 
 $$
-\mathbf v_{n+1}=\mathbf v_n+
-\tfrac12(\mathbf a_n+\mathbf a_{n+1})\Delta t
+\mathbf{v}_{n+1}=\mathbf{v}_n+\frac{1}{2}(\mathbf{a}_n+\mathbf{a}_{n+1})\Delta t
 $$
 
 For smooth position-dependent conservative forces, fixed-step Verlet is second-order accurate, symplectic and time-reversible in exact arithmetic. Energy error is generally bounded/oscillatory in suitable stable regimes, not identically zero. Orbital phase and apsidal orientation can still drift; this is why undisturbed trajectories use the Kepler solver. Strong thrust, discontinuous forces, velocity-dependent drag and constraints require appropriate force handling; do not assume the symplectic properties extend to them.
