@@ -14,6 +14,10 @@ Orbitum is currently source-separated under `src/Orbitum`, not a separately buil
 
 The implemented object pool uses 128-slot contiguous struct arrays, nullable page-directory entries, a global min-priority queue of recycled indices and an ID-to-index dictionary. It does not use the previously proposed page-level priority queue or per-page free stacks. See [Orbitum architecture](orbitum/architecture.md) for code-level details, lifetime rules, complexity and next steps.
 
+## Testing and measured baseline
+
+Orbitum includes a reflection-based test runner under `src/Orbitum/Test`, with delegate invocation, assertions, repetition, timeout reporting and timing. The owner reported 20/20 passing tests on 2026-12-03, covering object storage, snapshot ownership and gravitation-free movement. The initial benchmark measures 100,000 Dynamic objects at 1.241 ms per tick, including output construction and publication, but excluding command dispatch and rendering. See [performance history](orbitum/performance.md) for the protocol and future comparisons.
+
 ## Target ownership and integration
 
 Orbitum owns physical state, object identity, world time and orbital movement. Godot associates semantic gameplay data (ship/module type, inventory, players, health, oxygen, models) with object IDs and handles rendering, input, audio and local collision physics.
@@ -44,7 +48,7 @@ Expose nearby/far queries. The planned hybrid physics model uses Dynamic Mode (f
 
 ## Next work
 
-1. Schedule the existing cleanup method, lifecycle tests and storage invariants.
+1. Schedule the existing cleanup method and extend the passing lifecycle/storage tests with concurrent reader and allocation stress tests.
 2. Extend the implemented command and thread prototypes with bounded request handoff, automatic scheduling, clean shutdown and interpolated Godot visualization.
 3. Extend the implemented page-parallel Velocity Verlet and relative output with gravity, Keplerian propagation, rotation, moving origin and local physics bridge; build a playable local scenario incrementally.
 4. Save/load and multiplayer prototype, followed by profiling-led improvements.
