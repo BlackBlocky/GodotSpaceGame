@@ -11,9 +11,13 @@ config_version=5
 [application]
 
 config/name="GodotSpaceGame"
-run/main_scene="uid://cgjheh37dupfl"
+run/main_scene="uid://dl3wjnk62ombe"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"
+
+[autoload]
+
+SpaceEngine="*uid://cgdstv3i6745u"
 
 [display]
 

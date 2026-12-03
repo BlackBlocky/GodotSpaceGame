@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://dl3wjnk62ombe"]
+
+[ext_resource type="PackedScene" uid="uid://cnj3y44v20njk" path="res://scenes/test_orbitum_node.tscn" id="1_tjvxm"]
+
+[node name="GameMain" type="Node3D" unique_id=581626692]
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1240724602]
+
+[node name="TestOrbitumNode" parent="." unique_id=356899037 instance=ExtResource("1_tjvxm")]
+initial_velocity = Vector3(1, 0, 0)
+
+[node name="TestOrbitumNode2" parent="." unique_id=889910387 instance=ExtResource("1_tjvxm")]
+initial_position = Vector3(0, 0, 2)
+initial_velocity = Vector3(2, 0, 0)
+
+[node name="TestOrbitumNode3" parent="." unique_id=1572902222 instance=ExtResource("1_tjvxm")]
+initial_position = Vector3(0, 0, 4)
+initial_velocity = Vector3(3, 0, 0)

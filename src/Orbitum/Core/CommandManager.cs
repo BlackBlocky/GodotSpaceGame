@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Collections.Generic;
 using Orbitum.Simulation;
+using System.Collections.Concurrent;
 
 namespace Orbitum.Core;
 
@@ -52,6 +53,8 @@ public class CommandManager(ILogger logger)
     }
 
     // ======== Logic =========
+
+    public ConcurrentBag<(ulong, ulong)> jobIdToObjectIdBucked = []; // jobId, objectId
 
     private readonly object commandLock = new();
     private readonly object processLock = new();
@@ -165,12 +168,14 @@ public class CommandManager(ILogger logger)
     {
         // TODO: Interface that returns create job to a form of (jobID -> spaceObjectId)
         SpawnObjectPayloadStruct spawnObjectPayloadStruct = processingSpawnPayloads[cmd.PayloadIndex];
-        simulation.AddSpaceObjet(
+        ref SpaceObject genObject = ref simulation.AddSpaceObjet(
             spawnObjectPayloadStruct.pos,
             spawnObjectPayloadStruct.vel,
             spawnObjectPayloadStruct.rot,
             spawnObjectPayloadStruct.mass
         );
+
+        jobIdToObjectIdBucked.Add((spawnObjectPayloadStruct.jobId, genObject.Id));
     }
 
 #pragma warning disable CA1822 // Disable warining that this method is not static

@@ -1,0 +1,9 @@
+[gd_scene format=3 uid="uid://cnj3y44v20njk"]
+
+[ext_resource type="Script" uid="uid://dbi0r7ss4a62m" path="res://src/OrbitumNode.gd" id="1_ve00v"]
+
+[node name="TestOrbitumNode" type="Node3D" unique_id=356899037]
+script = ExtResource("1_ve00v")
+metadata/_custom_type_script = "uid://dbi0r7ss4a62m"
+
+[node name="CSGBox3D" type="CSGBox3D" parent="." unique_id=1546164398]

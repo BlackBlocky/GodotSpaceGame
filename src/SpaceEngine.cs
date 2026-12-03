@@ -1,10 +1,13 @@
 using Godot;
 using System;
 using System.Threading;
+using System.Collections.Generic;
 
 using Orbitum.Core;
 using Orbitum;
 using Orbitum.Test;
+using Orbitum.Simulation;
+using System.IO;
 
 public class SpaceEngineGodotLogger : ILogger {
 
@@ -29,25 +32,28 @@ public class SpaceEngineGodotLogger : ILogger {
 
 public partial class SpaceEngine : Node
 {
-    readonly Core core = new(new SpaceEngineGodotLogger());
+    public static SpaceEngine Instance { get; private set; } = null!;
+    private Thread? simulationThread;
 
-    // Called when the node enters the scene tree for the first time.
-    public override void _Ready()
+    public override void _EnterTree()
     {
-        Thread simulationThread = new(core.CoreSimulationLoop);
+        Instance = this;
+
+        // Orbitum Config (Be ready immediatly) ============
+        simulationThread = new(core.CoreSimulationLoop);
         simulationThread.Start();
-
-        // Add test commands
-        core.command.SpawnObject(0, new Orbitum.Vector3d(0, 0, 0), new Orbitum.Vector3d(1, 1, 0), System.Numerics.Quaternion.Identity, 100);
-        core.command.SpawnObject(1, new Orbitum.Vector3d(10, 9, 8), new Orbitum.Vector3d(0, 0, 1), System.Numerics.Quaternion.Identity, 100);
-
-        TestRunner.RunTests(new SpaceEngineGodotLogger());
     }
 
-    // Called every frame. 'delta' is the elapsed time since the previous frame.
-    public override void _Process(double delta)
-    {
+    readonly Core core = new(new SpaceEngineGodotLogger());
 
+    public override void _Ready()
+    {
+        SetProcessInput(true);
+
+        // Godot Connfig ============
+        ProcessPhysicsPriority = -100;
+
+        //TestRunner.RunTests(new SpaceEngineGodotLogger());
     }
 
     public override void _Input(InputEvent @event)
@@ -58,15 +64,87 @@ public partial class SpaceEngine : Node
             && key.Keycode == Key.Space)
         {
             core.RequestSimulationTick();
-
-            var output = core.simulation.RequestSpaceObjectOutput();
-            if (output != null) foreach (var item in output)
-            {
-                foreach(var item2 in item) {
-                    GD.Print(item2.ToString());
-                }
-            }
-            else GD.Print("Output is null");
         }
     }
+
+    public override void _ExitTree()
+    {
+        core.Stop();
+        simulationThread?.Join();
+
+        Instance = null!;
+    }
+
+
+    // ===========  GODOT IMPLEMNTATION =============
+
+    private readonly Dictionary<ulong, Node3D> jobIdToNodeReference = []; // jobId, obnodeReference
+    private readonly Dictionary<ulong, Node3D> objectIdToNode3d = []; // objectId, nodeReference
+
+
+    // Purpose: Sync Obritum State with godot, using objectIdToNode3d for maximum performance
+    //          Also check for finished jobIds
+    //          (ProcessPhysicsPriority = -100) set
+    public override void _PhysicsProcess(double dt)
+    {
+        // Pull all jobIds and sync
+        while (core.command.jobIdToObjectIdBucked.TryTake(out var value))
+        {
+            if (!jobIdToNodeReference.Remove(value.Item1, out var node))
+                continue;
+
+            if (!GodotObject.IsInstanceValid(node))
+            {
+                // TODO: Remove orphaned Orbitum object.
+                continue;
+            }
+
+            objectIdToNode3d.Add(value.Item2, node);
+            node.Set("object_id", checked((long)value.Item2));
+        }
+
+        // Update all connected Objects (using single thread because scene-tree operations are not thread safe)
+        List<List<SpaceObjectOutput>>? updatedObjectList = core.simulation.RequestSpaceObjectOutput();
+        if (updatedObjectList == null) return;
+
+        foreach (List<SpaceObjectOutput> subList in updatedObjectList) {
+            foreach (SpaceObjectOutput current in subList) {
+
+                if (!objectIdToNode3d.TryGetValue(current.Id, out var godotObject)) {
+                    GD.PushError($"Orbitum Object with Id={current.Id} was updated, but there is no Godot Reference!");
+                    continue;
+                }
+
+                Godot.Vector3 gPos = new(
+                    current.RelativePosition.x,
+                    current.RelativePosition.y,
+                    current.RelativePosition.z
+                );
+                godotObject.Set("next_position", gPos);
+
+                Godot.Quaternion gRot = new(
+                    current.Rotation.X,
+                    current.Rotation.Y,
+                    current.Rotation.Z,
+                    current.Rotation.W
+                );
+                godotObject.Set("next_rotation", gRot);
+
+            }
+        }
+    }
+
+    // Regsiter object in jobId, and queue creation command
+    public void RegisterAndSpawnObject(long jobId, Node3D node,
+        Godot.Vector3 pos, Godot.Vector3 vel, Godot.Quaternion rot, double mass)
+    {
+        jobIdToNodeReference.Add(checked((ulong)jobId), node);
+
+        Orbitum.Vector3d cPos = new(pos.X, pos.Y, pos.Z);
+        Orbitum.Vector3d cVel = new(vel.X, vel.Y, vel.Z);
+        System.Numerics.Quaternion cRot = new(rot.X, rot.Y, rot.Z, rot.W);
+
+        core.command.SpawnObject(checked((ulong)jobId), cPos, cVel, cRot, mass);
+    }
+
 }

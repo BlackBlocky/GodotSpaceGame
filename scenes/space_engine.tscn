@@ -1,6 +1,0 @@
-[gd_scene format=3 uid="uid://cgjheh37dupfl"]
-
-[ext_resource type="Script" uid="uid://cgdstv3i6745u" path="res://src/SpaceEngine.cs" id="1_ek85l"]
-
-[node name="SpaceEngine" type="Node" unique_id=1406858274]
-script = ExtResource("1_ek85l")
