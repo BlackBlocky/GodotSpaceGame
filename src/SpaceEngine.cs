@@ -4,10 +4,21 @@ using System.Threading;
 
 using Orbitum.Core;
 using Orbitum;
+using Orbitum.Test;
 
-public class SpaceEngineLogger : ILogger {
-    public void Info(string message)
-        => GD.Print("Orbitum: " + message);
+public class SpaceEngineGodotLogger : ILogger {
+
+    public void Info(string message) {
+        message = message
+            .Replace("\u001b[1;31m", "[color=red][b]")
+            .Replace("\u001b[1;32m", "[color=green][b]")
+            .Replace("\u001b[1m", "[b]")
+            .Replace("\u001b[39m", "[/color]")
+            .Replace("\u001b[22m", "[/b]")
+            .Replace("\u001b[22;39m", "[/b][/color]");
+
+        GD.PrintRich("Orbitum: " + message);
+    }
 
     public void Warning(string message)
         => GD.PushWarning("Orbitum: " + message);
@@ -18,7 +29,7 @@ public class SpaceEngineLogger : ILogger {
 
 public partial class SpaceEngine : Node
 {
-    readonly Core core = new(new SpaceEngineLogger());
+    readonly Core core = new(new SpaceEngineGodotLogger());
 
     // Called when the node enters the scene tree for the first time.
     public override void _Ready()
@@ -29,6 +40,8 @@ public partial class SpaceEngine : Node
         // Add test commands
         core.command.SpawnObject(0, new Orbitum.Vector3d(0, 0, 0), new Orbitum.Vector3d(1, 1, 0), System.Numerics.Quaternion.Identity, 100);
         core.command.SpawnObject(1, new Orbitum.Vector3d(10, 9, 8), new Orbitum.Vector3d(0, 0, 1), System.Numerics.Quaternion.Identity, 100);
+
+        TestRunner.RunTests(new SpaceEngineGodotLogger());
     }
 
     // Called every frame. 'delta' is the elapsed time since the previous frame.
