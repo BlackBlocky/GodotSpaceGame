@@ -18,6 +18,14 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     public Orbitum.Vector3df RelativePosition; // Used for godot
 
 
+
+    public void UpdateRelativePosition(Vector3d origin) {
+        Vector3d relative = Position - origin;
+        RelativePosition = new Vector3df((float)relative.x, (float)relative.y, (float)relative.z);
+    }
+
+
+
     // TODO: Swtich functions between Dynamic and Keplerian
 
 
@@ -52,11 +60,11 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
         Acceleration = Vector3d.Zero; // Keep acceleration reset promise
     }
 
-    public void DynamicPhysicsStep_Apply() {
+    public void DynamicPhysicsStep_Apply()
+    {
         Position = NextPosition;
         Velocity = NextVelocity;
     }
-
 
     // TODO: Keplerian Mode step
 }

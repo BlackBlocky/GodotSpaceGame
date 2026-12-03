@@ -17,7 +17,7 @@ public class Core(ILogger logger)
 
     private readonly object simulationLock = new();
 
-    private readonly Simulation simulation = new(logger);
+    public readonly Simulation simulation = new(logger);
     public readonly CommandManager command = new(logger);
 
     private void Init()

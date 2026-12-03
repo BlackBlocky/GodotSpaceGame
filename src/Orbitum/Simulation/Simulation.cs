@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using System.Numerics;
 using System.Threading.Tasks;
 using System.Linq;
+using System.Collections.Concurrent;
+using System;
 
 namespace Orbitum.Simulation;
 
@@ -25,9 +27,12 @@ public class Simulation(ILogger logger)
     private readonly List<ArrayPage<SpaceObject>?> spaceObjects = new(1);
     private readonly Dictionary<ulong, int> objectIdToIndex = new(PAGE_SIZE);
 
-    public ulong passedTicks { get; private set; } = 0;
+    public ulong PassedTicks { get; private set; } = 0;
 
-
+    public readonly Object SpaceObjectOutputsLock = new();
+    // Lock the bag with lock(SpaceObjectOutputsLock) before using it. (Thread safety)
+    public ConcurrentBag<List<SpaceObjectOutput>> SpaceObjectOutputs { get; private set; } = [];
+    private ConcurrentBag<List<SpaceObjectOutput>> spaceObjectOutputsBuffer = []; // Used as an buffer
 
     // ================= Source =================
 
@@ -136,7 +141,7 @@ public class Simulation(ILogger logger)
 
     public void DoTick(double dt) {
 
-        double simTime = passedTicks * dt;
+        double simTime = PassedTicks * dt;
 
         Parallel.ForEach(spaceObjects, page =>
         {
@@ -155,16 +160,35 @@ public class Simulation(ILogger logger)
             if (page == null) return;
             if (page.slotsTaken == 0) return;
 
+            List<SpaceObjectOutput> updated = new(PAGE_SIZE);
+
             for (int i = 0; i < page.Array.Length; i++)
             {
                 if (!page.Array[i].isValid) continue;
-                page.Array[i].DynamicPhysicsStep_Apply();
+
+                ref SpaceObject current = ref page.Array[i];
+                current.DynamicPhysicsStep_Apply();
+                current.UpdateRelativePosition(Vector3d.Zero); // DEBUG: Zero for now, later player pos (or cam pos)
+
+                updated.Add(new SpaceObjectOutput(current.Id, current.RelativePosition, current.Rotation));
             }
+
+            spaceObjectOutputsBuffer.Add(updated);
         });
 
+        // Switch buffers
+        lock (SpaceObjectOutputsLock)
+        {
+            ConcurrentBag<List<SpaceObjectOutput>> other;
+            other = SpaceObjectOutputs;
 
-        passedTicks++;
-        logger.Info($"Passed Tick, total: {passedTicks}");
+            SpaceObjectOutputs = spaceObjectOutputsBuffer;
+            spaceObjectOutputsBuffer = other;
+        }
+        spaceObjectOutputsBuffer.Clear();
+
+        PassedTicks++;
+        logger.Info($"Passed Tick, total: {PassedTicks}");
 
 
     }
