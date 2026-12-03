@@ -78,7 +78,7 @@ $$
 $$
 
 $$
-\mathbf{a}_{n+1}=\operatorname{Acceleration}(\mathbf{r}_{n+1},t_{n+1})
+\mathbf{a}_{n+1}=\mathrm{Acceleration}(\mathbf{r}_{n+1},t_{n+1})
 $$
 
 $$
