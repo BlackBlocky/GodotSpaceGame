@@ -28,4 +28,14 @@ public static class Assert
         if (!(Math.Abs(expected - actual) <= tolerance))
             throw new Exception($"Expected approximately {expected}, got {actual}.");
     }
+
+    public static void ApproximatelyEqual(
+        Vector3d expected,
+        Vector3d actual,
+        double tolerance = 1e-9)
+    {
+        Assert.ApproximatelyEqual(expected.x, actual.x, tolerance);
+        Assert.ApproximatelyEqual(expected.y, actual.y, tolerance);
+        Assert.ApproximatelyEqual(expected.z, actual.z, tolerance);
+    }
 }
