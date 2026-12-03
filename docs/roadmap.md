@@ -23,10 +23,10 @@
 - [ ] Automatic fixed-clock requests, bounded tick/command handoff, backpressure and clean shutdown. See [thread scheduling](orbitum/architecture.md#planned-externally-clocked-simulation-thread).
 - [ ] Sequential fixed-step constant-acceleration movement (Velocity Verlet specialization), timestamped snapshot publication and interpolated Godot visualization without gravity.
 - [ ] Page-based parallel work using Parallel.For with single-threaded mutation boundaries; benchmark fixed rates (20, 30, 60, 120 TPS candidates) and overload behavior.
-- [ ] Stable gravity sources, parent relationships and dominant-source gravitational integration.
+- [ ] Permanently Keplerian celestial sources (no Dynamic fallback), parent hierarchy, immutable endpoint snapshots and dominant-source gravitational integration.
 - [ ] Dynamic Mode: fixed-step Velocity Verlet, force/acceleration cache, rotation integration and numerical error tolerances.
 - [ ] Keplerian Mode: orbital conversion and epoch-based propagation; circular/equatorial handling and explicit unsupported trajectory policy.
-- [ ] Hybrid mode transitions, ten-second configurable quiet interval, interaction activation/hysteresis and orbit-stability tests. See [Orbitum physics](orbitum/physics.md).
+- [ ] Ordinary-object-only hybrid mode transitions, ten-second configurable quiet interval, interaction activation/hysteresis and orbit-stability tests. See [Orbitum physics](orbitum/physics.md).
 - [ ] Observer-relative coordinates, Godot origin rebasing, and nearby/far queries.
 - [ ] Page-local reusable rendering snapshot buckets; publish completed collection with safe reader ownership, no flattening. See [snapshot buckets](orbitum/architecture.md#planned-page-local-rendering-snapshot-buckets).
 - [ ] State publication, typed extended command payloads when needed (one index selected by tag); validate consistent reads, ordering, buffer lifetime and independent writes.
