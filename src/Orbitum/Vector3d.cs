@@ -6,6 +6,10 @@ public struct Vector3d(double x, double y, double z)
     public double y = y;
     public double z = z;
 
+    public readonly override string ToString() {
+        return $"({x}, {y}, {z})";
+    }
+
     public static Vector3d Zero => default;
 
     public static Vector3d operator +(Vector3d a, Vector3d b)

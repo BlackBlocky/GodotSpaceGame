@@ -27,8 +27,8 @@ public partial class SpaceEngine : Node
         simulationThread.Start();
 
         // Add test commands
-        core.command.SpawnObject(0, new Orbitum.Vector3d(0, 0, 0), new Orbitum.Vector3d(1, 1, 0), System.Numerics.Quaternion.Zero, 100);
-        core.command.SpawnObject(1, new Orbitum.Vector3d(10, 9, 8), new Orbitum.Vector3d(0, 0, 1), System.Numerics.Quaternion.Zero, 100);
+        core.command.SpawnObject(0, new Orbitum.Vector3d(0, 0, 0), new Orbitum.Vector3d(1, 1, 0), System.Numerics.Quaternion.Identity, 100);
+        core.command.SpawnObject(1, new Orbitum.Vector3d(10, 9, 8), new Orbitum.Vector3d(0, 0, 1), System.Numerics.Quaternion.Identity, 100);
     }
 
     // Called every frame. 'delta' is the elapsed time since the previous frame.
@@ -45,6 +45,15 @@ public partial class SpaceEngine : Node
             && key.Keycode == Key.Space)
         {
             core.RequestSimulationTick();
+
+            var output = core.simulation.RequestSpaceObjectOutput();
+            if (output != null) foreach (var item in output)
+            {
+                foreach(var item2 in item) {
+                    GD.Print(item2.ToString());
+                }
+            }
+            else GD.Print("Output is null");
         }
     }
 }
