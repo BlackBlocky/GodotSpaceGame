@@ -1,6 +1,6 @@
 # Orbitum — implementation and simulation architecture
 
-> Reviewed 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design decisions, source on main and owner-reported runtime output. The first movement and Godot output milestone is reached; gravity, orbital propagation, automatic scheduling and gameplay remain planned. No independent build, stress test or benchmark was run.
+> Reviewed 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design decisions, source on main and owner-reported runtime output. The first movement and Godot output milestone is reached; gravity, orbital propagation, automatic scheduling and gameplay remain planned. The owner subsequently reported 20/20 passing tests and the first 100,000-object benchmark; no independent reproduction was performed.
 
 ## Purpose and boundaries
 
@@ -21,6 +21,12 @@ Orbitum owns physical state and object IDs, not the gameplay meaning of an objec
 | [IndexQueue.cs](../../src/Orbitum/Simulation/IndexQueue.cs) | Global slot allocator and minimum-priority recycling |
 | [SpaceObject.cs](../../src/Orbitum/Simulation/SpaceObject.cs) | Physical state struct |
 | [Vector3d.cs](../../src/Orbitum/Vector3d.cs), [Vector3df.cs](../../src/Orbitum/Vector3df.cs) | Double- and single-precision vector containers |
+
+## Implemented: test infrastructure
+
+[TestRunner.cs](../../src/Orbitum/Test/TestRunner.cs) discovers static parameterless methods marked with OrbitumTestAttribute via reflection and invokes an Action delegate inside a Task. The attribute configures a display name, additional repetitions and a timeout. The runner reports elapsed and average durations in adaptive units and logs exceptions through ILogger. AsyncLocal exposes the current test logger to benchmark methods. [Assert.cs](../../src/Orbitum/Test/Assert.cs) supplies boolean, generic equality and approximate scalar/vector comparisons. WaitAsync limits waiting but does not terminate a timed-out test; hard cancellation and safe timing on timeout remain open.
+
+The 2026-12-03 owner-reported run passed all 20 tests: nine SpaceObject tests and eleven Simulation tests (including the performance measurement). Tests live in the relevant classes and can exercise private storage/cleanup implementation details. Simulation coverage includes lifecycle, index reuse, sparse and released pages, empty ticks, tick counts, snapshot lifetime and growth, removal/recycling, deterministic analytic motion and unique outputs for 1,000 and 100,000 objects. The snapshot tests use sequential tick/request calls, not simultaneous producer and consumer threads. See [performance history](performance.md) for the 1.241 ms/tick baseline and measurement scope.
 
 ## Implemented: physical data
 
@@ -276,7 +282,7 @@ Owner-reported runtime log shows two spawned objects advancing through 36 observ
 
 This is the first end-to-end command-to-motion-to-Godot-output milestone, not proof of gravity, acceleration tests, rendering, multi-page scalability, thread-safety under stress or benchmark performance.
 
-Validate sparse pages, page growth/reuse, snapshot lifetime, skipped publications, slow readers and sequential/parallel equivalence. With p retained bucket slots and k valid objects, consumer traversal is O(p + k). Benchmark tick latency, GC and lock hold time.
+Sequential tests now cover sparse pages, page growth/reuse, snapshot lifetime and skipped publications. Concurrent slow-reader stress and sequential/parallel equivalence remain open. With p retained bucket slots and k valid objects, consumer traversal is O(p + k). Benchmark tick latency, GC and lock hold time.
 
 ## Planned: gravity, coordinates and integration
 
@@ -297,4 +303,4 @@ Orbitum should provide physical snapshots and IDs; Godot owns local gameplay, co
 - Verify vector arithmetic, quaternion initialization and numerical input validation. These observations are not code changes.
 - Test empty and missing lookups, allocation across 128/129 boundaries, recycling the smallest free index, page release/recreation, unchanged surviving indices, duplicate removal, and stale-reference behavior.
 - Test delayed release and rapid occupancy oscillation; then compare sequential/parallel results and verify consistent gravity and external snapshots.
-- Measure dense/sparse scans, allocator churn, GC, tick latency and scaling. No performance result is claimed yet.
+- First dense Dynamic-only tick benchmark recorded: 100,000 objects, 1.241 ms/tick. See [performance history](performance.md). Sparse scans, allocator churn, GC, latency distributions and scaling remain to be measured.
