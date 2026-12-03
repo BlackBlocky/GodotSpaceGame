@@ -25,6 +25,10 @@ public partial class SpaceEngine : Node
     {
         Thread simulationThread = new(core.CoreSimulationLoop);
         simulationThread.Start();
+
+        // Add test commands
+        core.command.SpawnObject(0, new Orbitum.Vector3d(0, 0, 0), new Orbitum.Vector3d(1, 1, 0), System.Numerics.Quaternion.Zero, 100);
+        core.command.SpawnObject(1, new Orbitum.Vector3d(10, 9, 8), new Orbitum.Vector3d(0, 0, 1), System.Numerics.Quaternion.Zero, 100);
     }
 
     // Called every frame. 'delta' is the elapsed time since the previous frame.

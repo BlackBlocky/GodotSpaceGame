@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 using System.Numerics;
+using System.Threading.Tasks;
+using System.Linq;
 
 namespace Orbitum.Simulation;
 
@@ -134,8 +136,37 @@ public class Simulation(ILogger logger)
 
     public void DoTick(double dt) {
 
+        double simTime = passedTicks * dt;
+
+        Parallel.ForEach(spaceObjects, page =>
+        {
+            if (page == null) return;
+            if (page.slotsTaken == 0) return;
+
+            for (int i = 0; i < page.Array.Length; i++)
+            {
+                if (!page.Array[i].isValid) continue;
+                page.Array[i].DynamicPhysicsStep_CalcNext(dt, simTime);
+            }
+        });
+
+        Parallel.ForEach(spaceObjects, page =>
+        {
+            if (page == null) return;
+            if (page.slotsTaken == 0) return;
+
+            for (int i = 0; i < page.Array.Length; i++)
+            {
+                if (!page.Array[i].isValid) continue;
+                page.Array[i].DynamicPhysicsStep_Apply();
+            }
+        });
+
+
         passedTicks++;
         logger.Info($"Passed Tick, total: {passedTicks}");
+
+
     }
 
 }
