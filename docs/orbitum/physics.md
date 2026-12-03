@@ -1,6 +1,6 @@
 # Orbitum — physics and orbital simulation
 
-> Design specification, updated 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design discussion and reviewed source. The two-phase Velocity Verlet movement integrator is implemented with zero gravity; the owner reported a successful constant-velocity Godot output run. Gravity, orbital propagation and hybrid transitions remain planned. No independent build, physics test suite or benchmark was run.
+> Design specification, updated 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design discussion and reviewed source. The two-phase Velocity Verlet movement integrator is implemented with zero gravity; the owner reported a successful constant-velocity Godot output run. Gravity, orbital propagation and hybrid transitions remain planned. The owner later reported a passing 20-test suite and a zero-gravity benchmark; these were not independently reproduced.
 
 ## 1. Goals and physical model
 
@@ -226,6 +226,8 @@ For multiplayer, the authoritative host owns simulation time, mode transitions a
 
 ## 8. Implementation order and acceptance tests
 
+The owner-reported 2026-12-03 test run passed all nine SpaceObject tests: stationary motion, constant velocity, constant acceleration, acceleration reset, summed accelerations, deceleration, constant-acceleration tickrate independence, staged update and relative coordinates at large absolute positions. Simulation-level analytic checks also passed for 1,000 objects across eight ticks and 100,000 objects across one tick, including snapshot uniqueness and state consistency. These tests do not establish orbital stability or accuracy for position-dependent gravity. See [performance history](performance.md).
+
 The initial command-driven movement milestone deliberately excludes gravity and Keplerian transitions. See [tagged simulation commands](architecture.md#planned-tagged-simulation-commands-and-command-buffer) for the command buffer, lifetime and sequential dispatch policy. World-space external acceleration is implemented and held constant over each step; object-local transformation remains planned. Add central gravity internally later; the public command API need not change.
 
 1. Extend Vector3d with tested arithmetic, dot/cross/norm and finite checks; define coordinate/time/parent conventions.
@@ -251,7 +253,7 @@ The initial command-driven movement milestone deliberately excludes gravity and 
 | Parent motion and reparenting; two observers | Consistent world position/velocity, independent local origins |
 | Time warp, save/load and network prediction | Preserved epoch and canonical orbit, valid event handling, bounded reconciliation error |
 
-Choose scale-aware absolute and relative error thresholds before implementation acceptance; exact equality of floating-point positions is not an appropriate criterion. Benchmark Dynamic-only, mixed and Keplerian-heavy worlds, lazy queries, page scans, memory and transition churn; no performance numbers are claimed.
+Choose scale-aware absolute and relative error thresholds before implementation acceptance; exact equality of floating-point positions is not an appropriate criterion. Benchmark Dynamic-only, mixed and Keplerian-heavy worlds, lazy queries, page scans, memory and transition churn; the initial Dynamic-only measurement is recorded in [performance history](performance.md); mixed and gravitational workloads remain unmeasured.
 
 ## References and further reading
 
