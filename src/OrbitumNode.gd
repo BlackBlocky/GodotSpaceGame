@@ -21,15 +21,21 @@ func _ready() -> void:
 	createJobId = create_job_id_counter
 	create_job_id_counter += 1
 	
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
+	
 	self.position = initial_position
 	self.quaternion = initial_rotation
 	
+	reset_physics_interpolation()
+	
 	SpaceEngine.RegisterAndSpawnObject(createJobId, self, initial_position, initial_velocity, initial_rotation, mass)
-
 
 func _physics_process(delta: float) -> void:
 	self.position = next_position
 	self.quaternion = next_rotation
+
+func _orbitum_update(delta: float) -> void:
+	pass
 
 # Called every frame. 'delta' is the elapsed time since the previous frame.
 func _process(delta: float) -> void:

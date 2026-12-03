@@ -56,6 +56,7 @@ public partial class SpaceEngine : Node
         //TestRunner.RunTests(new SpaceEngineGodotLogger());
     }
 
+    /*
     public override void _Input(InputEvent @event)
     {
         if (@event is InputEventKey key
@@ -66,6 +67,7 @@ public partial class SpaceEngine : Node
             core.RequestSimulationTick();
         }
     }
+    */
 
     public override void _ExitTree()
     {
@@ -75,6 +77,36 @@ public partial class SpaceEngine : Node
         Instance = null!;
     }
 
+
+    // =========== HALF IMPLEMNTATION ==============
+
+    public override void _Process(double delta)
+    {
+        TickScheduler(delta);
+    }
+
+    private double tickTimeCollector = 0.0;
+
+    private void TickScheduler(double dt)
+    {
+        tickTimeCollector += dt;
+        while (tickTimeCollector >= Core.DELTA_TIME)
+        {
+            tickTimeCollector -= Core.DELTA_TIME;
+
+            CallGodotOrbitumUpdate(Core.DELTA_TIME); // Call this before in case of commands etc.
+            core.RequestSimulationTick();
+        }
+    }
+
+    private static readonly StringName OrbitumUpdateMethod =
+        new("_orbitum_update");
+
+    private void CallGodotOrbitumUpdate(double dt) {
+        foreach (Node3D node in objectIdToNode3d.Values) {
+            node.Call(OrbitumUpdateMethod, dt);
+        }
+    }
 
     // ===========  GODOT IMPLEMNTATION =============
 
