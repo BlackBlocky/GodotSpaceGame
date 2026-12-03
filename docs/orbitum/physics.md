@@ -1,6 +1,6 @@
 # Orbitum — physics and orbital simulation
 
-> Design specification, 2026-11-24. Written by ChatGPT (OpenAI) from the owner's design discussion. The hybrid simulation, gravity, orbital conversion and integration below are planned, not implemented. Existing SpaceObject storage is implemented; no physics tests, builds or benchmarks have been run.
+> Design specification, updated 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design discussion and reviewed source. The two-phase Velocity Verlet movement integrator is implemented with zero gravity; the owner reported a successful constant-velocity Godot output run. Gravity, orbital propagation and hybrid transitions remain planned. No independent build, physics test suite or benchmark was run.
 
 ## 1. Goals and physical model
 
@@ -89,23 +89,28 @@ $$
 
 For smooth position-dependent conservative forces, fixed-step Verlet is second-order accurate, symplectic and time-reversible in exact arithmetic. Energy error is generally bounded/oscillatory in suitable stable regimes, not identically zero. Orbital phase and apsidal orientation can still drift; this is why undisturbed trajectories use the Kepler solver. Strong thrust, discontinuous forces, velocity-dependent drag and constraints require appropriate force handling; do not assume the symplectic properties extend to them.
 
-Illustrative C# pseudocode (not compiled; current Vector3d has no arithmetic operators yet):
+Current implementation pattern (abridged from SpaceObject.cs):
 
 ~~~csharp
-void Step(ref DynamicState s, double t, double dt)
+void DynamicPhysicsStep_CalcNext(double dt, double t)
 {
-    // Acceleration must correspond to the state and force inputs at t.
-    Vector3d a0 = s.Acceleration;
-    s.Position += s.Velocity * dt + a0 * (0.5 * dt * dt);
-    Vector3d a1 = CalculateAcceleration(s.Position, t + dt);
-    s.Velocity += (a0 + a1) * (0.5 * dt);
-    s.Acceleration = a1;
+    Vector3d a0 = CalculateTotalAcceleration(Position, t);
+    NextPosition = Position + Velocity * dt + a0 * (0.5 * dt * dt);
+    Vector3d a1 = CalculateTotalAcceleration(NextPosition, t + dt);
+    NextVelocity = Velocity + (a0 + a1) * (0.5 * dt);
+    Acceleration = Vector3d.Zero;
+}
+
+void DynamicPhysicsStep_Apply()
+{
+    Position = NextPosition;
+    Velocity = NextVelocity;
 }
 ~~~
 
-The first step computes a0; subsequent steps can reuse the previous a1, so one new acceleration evaluation per step is sufficient when endpoint inputs are unchanged. External acceleration commands are step-local and additive; absence of a command in the next step clears external acceleration and invalidates a cached total if it changed. Invalidate the cache if a command, thrust, orientation, parent or mass changes the acceleration at the current endpoint. Evaluate moving parent states at both times from consistent snapshots. Because celestial sources are permanently Keplerian, precompute their world states at t and t + dt in parent-before-child order. The second acceleration evaluation uses both the object's new position and the source's new position. No global intermediate integration barrier is required. For constant thrust over a step, use that same prescribed thrust in both kicks; split steps at known discontinuities if needed. Apply instantaneous impulses at defined tick boundaries. If drag or other velocity-dependent forces are introduced, use an appropriate extended or alternative integrator.
+The current implementation computes both endpoint accelerations every step. CalculateTotalAcceleration currently returns the external accumulator plus a zero gravity placeholder. A future optimization could reuse the previous a1, so one new acceleration evaluation per step is sufficient when endpoint inputs are unchanged. External acceleration commands are step-local and additive; absence of a command in the next step clears external acceleration and invalidates a cached total if it changed. Invalidate the cache if a command, thrust, orientation, parent or mass changes the acceleration at the current endpoint. Evaluate moving parent states at both times from consistent snapshots. Because celestial sources are permanently Keplerian, precompute their world states at t and t + dt in parent-before-child order. The second acceleration evaluation uses both the object's new position and the source's new position. No global intermediate integration barrier is required. For constant thrust over a step, use that same prescribed thrust in both kicks; split steps at known discontinuities if needed. Apply instantaneous impulses at defined tick boundaries. If drag or other velocity-dependent forces are introduced, use an appropriate extended or alternative integrator.
 
-The exact tick rate remains open (20 and 60 TPS are initial benchmark candidates). The externally triggered owner thread uses a fixed dt for the run, independent of rendering or overload. See [thread scheduling and snapshots](architecture.md#planned-externally-clocked-simulation-thread). Choose dt from convergence tests, shortest expected orbital timescales and close-approach requirements; smaller steps improve accuracy but increase cost. Avoid replacing many Dynamic steps with one huge step during time warp. Limit warp or substep active motion.
+The prototype is configured at 60 TPS; the production rate remains open (20 and 60 TPS are initial benchmark candidates). The externally triggered owner thread uses a fixed dt for the run, independent of rendering or overload. See [thread scheduling and snapshots](architecture.md#planned-externally-clocked-simulation-thread). Choose dt from convergence tests, shortest expected orbital timescales and close-approach requirements; smaller steps improve accuracy but increase cost. Avoid replacing many Dynamic steps with one huge step during time warp. Limit warp or substep active motion.
 
 ## 5. Keplerian Mode — orbital elements
 
@@ -192,7 +197,7 @@ Analytic propagation means an exact solution of the chosen two-body differential
 
 ## 6. Integration with Orbitum and Godot
 
-Existing SpaceObject is an unmanaged struct in 128-slot pages; it currently has Position, Velocity, Rotation, Mass, RelativePosition and identity/validity, not acceleration or orbit data. Keep the storage design, stable ulong IDs, and no direct Godot dependency. Candidate mode-specific unmanaged records, not class references inside SpaceObject:
+Existing SpaceObject is an unmanaged struct in 128-slot pages; it currently has Position, Velocity, Rotation, Mass, RelativePosition and identity/validity, plus tick-local Acceleration and private NextPosition/NextVelocity staging fields, but no orbit data. Keep the storage design, stable ulong IDs, and no direct Godot dependency. Candidate mode-specific unmanaged records, not class references inside SpaceObject:
 
 ~~~csharp
 enum SimulationMode { Dynamic, Keplerian }
@@ -206,7 +211,7 @@ Candidate fields: mode discriminator, parent ID, state epoch, last external dist
 
 Tick phases: (1) owner drains commands, determines ordinary-object interactions, evaluates the celestial hierarchy at both step endpoints and prepares immutable parent/force snapshots; update the celestial spatial index if used, with time-consistent or conservative endpoint coverage; (2) page-based workers independently complete full Velocity Verlet steps for assigned Dynamic objects using those snapshots; (3) owner joins workers, completes ordinary-object transitions/events, updates any ordinary-object spatial index and publishes a consistent state. Celestial bodies are never sent through the Dynamic integrator. Keplerian objects do not need integration every tick. Use time-consistent parent hierarchy evaluation, no parent cycles, and deterministic ordering or immutable snapshots. Handle lifecycle, reparenting and changes to mass/μ at explicit boundaries. A mode change must not invalidate stable IDs or refs unexpectedly.
 
-Godot renders observer-relative float positions and handles local collision/gameplay, with one authority for each object's state. Activate ordinary local interaction bodies before contact; celestial bodies remain prescribed collision geometry and cannot receive impulses that change their motion. exchange impulses or transfer integration authority under a defined contract, never integrate the same gravity/thrust twice. If Godot is temporarily authoritative for a local interaction, recover its position AND velocity in the correct inertial frame at handoff. Local proximity and rendering are independent of analytic propagation.
+Godot renders observer-relative float positions and handles local collision/gameplay, with one authority for each object's state. Activate ordinary local interaction bodies before contact; celestial bodies remain prescribed collision geometry and cannot receive impulses that change their motion. Exchange impulses or transfer integration authority under a defined contract, never integrate the same gravity/thrust twice. If Godot is temporarily authoritative for a local interaction, recover its position AND velocity in the correct inertial frame at handoff. Local proximity and rendering are independent of analytic propagation.
 
 Nearby/far queries should use a spatial index or conservative bounds over a time interval as needed; lazy propagation alone does not solve spatial search. Cache sampled results per time/frame if useful. Skipping integration does not eliminate the cost of scanning mixed pages, parent evaluation, queries or storage. Benchmark active/idle populations before claiming scalability.
 
@@ -221,10 +226,10 @@ For multiplayer, the authoritative host owns simulation time, mode transitions a
 
 ## 8. Implementation order and acceptance tests
 
-The initial command-driven movement milestone deliberately excludes gravity and Keplerian transitions. See [tagged simulation commands](architecture.md#planned-tagged-simulation-commands-and-command-buffer) for the command buffer, lifetime and sequential dispatch policy. Object-local external acceleration is transformed at command execution and held constant over the step initially. Add central gravity internally later; the public command API need not change.
+The initial command-driven movement milestone deliberately excludes gravity and Keplerian transitions. See [tagged simulation commands](architecture.md#planned-tagged-simulation-commands-and-command-buffer) for the command buffer, lifetime and sequential dispatch policy. World-space external acceleration is implemented and held constant over each step; object-local transformation remains planned. Add central gravity internally later; the public command API need not change.
 
 1. Extend Vector3d with tested arithmetic, dot/cross/norm and finite checks; define coordinate/time/parent conventions.
-2. Implement basic tagged commands, an externally triggered owner thread, sequential fixed-step constant-acceleration movement and a Godot visualization using published snapshots. Then add page-parallel execution, dominant-source gravity and full Velocity Verlet with acceleration cache invalidation.
+2. Basic tagged commands, an externally triggered owner thread, page-parallel Velocity Verlet and Godot console output are implemented. Next add rendered visualization, dominant-source gravity and optional acceleration caching with invalidation.
 3. Implement bound-orbit state conversion and propagation, including circular/equatorial handling. Choose canonical epoch representation and explicit unsupported-orbit policy.
 4. Implement the permanently Keplerian celestial hierarchy, endpoint snapshots and ordinary-object transitions, configurable quiet interval and collision/interaction activation. Add parent/event handling and unified state queries.
 5. Integrate observer-relative output, local Godot handoff, persistence, and eventually networking/time warp. Profile before optimizing storage and scheduling.
