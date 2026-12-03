@@ -6,7 +6,7 @@
 
 Orbitum should support stable, predictable orbits over arbitrarily many revolutions within the numerical limits of its representation, Newtonian ship manoeuvres, local physics interactions, time warp and large populations of inactive objects. An undisturbed station must not gain altitude, change orbital plane or spiral away merely because time passes or a player observes it.
 
-Use a hybrid simulation: **Dynamic Mode** for active physical interactions and **Keplerian Mode** for unperturbed trajectories. Both represent the same physical object and expose the same position/velocity query contract. Keplerian is not static: the object continues to move even when no update is executed.
+Use a hybrid simulation: **Dynamic Mode** for active physical interactions and **Keplerian Mode** for unperturbed trajectories. For ordinary SpaceObjects both modes represent the same physical object and expose the same position/velocity query contract. **Design decision (2026-12-03): celestial bodies (stars, planets, moons and other designated gravity sources) are permanently Keplerian; they never enter Dynamic Mode.** A parentless root has a prescribed reference state, not a fictitious orbit. Celestial trajectories are prescribed and receive no gravitational feedback from ordinary SpaceObjects. Keplerian is not static: the object continues to move even when no update is executed.
 
 Start with a prescribed dominant central body, point-mass Newtonian gravity and negligible spacecraft mass relative to that body. Real orbits can precess or change through third-body gravity, oblateness, atmospheric drag, radiation pressure or thrust. Such effects are intentionally absent from the initial idealized model. Do not introduce numerical drift as a substitute for real perturbations. Full N-body dynamics are not an initial requirement.
 
@@ -21,7 +21,9 @@ Use SI units: metres, seconds, kilograms, radians, m/s, m/s². G ≈ 6.67430 × 
 
 Position/velocity caches in Keplerian Mode are derived, timestamped, and never a second source of truth. Rotation, mass, identity and gameplay relationships survive either mode. A free-flying object without a valid central body may require a separate ballistic trajectory representation (r = r₀ + v₀ Δt) or remain Dynamic; do not fabricate an orbit.
 
-### State machine
+### State machine (ordinary SpaceObjects only)
+
+Celestial bodies are excluded from this state machine. Their Keplerian-only policy is invariant under proximity, collisions, thrust, impulses and failed propagation. Reject incompatible motion commands and invalid orbital configurations; report propagation failures without switching to Dynamic. Explicit validated orbital configuration changes may replace their prescribed trajectory.
 
 ~~~mermaid
 stateDiagram-v2
@@ -74,17 +76,15 @@ Naive explicit Euler advances position using old velocity and then updates veloc
 Use **Velocity Verlet** as the baseline fixed-step integrator:
 
 $$
-\mathbf r_{n+1}=\mathbf r_n+\mathbf v_n\Delta t+
-\tfrac12\mathbf a_n\Delta t^2
+\mathbf{r}_{n+1}=\mathbf{r}_n+\mathbf{v}_n\Delta t+\frac{1}{2}\mathbf{a}_n\Delta t^2
 $$
 
 $$
-\mathbf a_{n+1}=\operatorname{Acceleration}(\mathbf r_{n+1},t_{n+1})
+\mathbf{a}_{n+1}=\mathrm{Acceleration}(\mathbf{r}_{n+1},t_{n+1})
 $$
 
 $$
-\mathbf v_{n+1}=\mathbf v_n+
-\tfrac12(\mathbf a_n+\mathbf a_{n+1})\Delta t
+\mathbf{v}_{n+1}=\mathbf{v}_n+\frac{1}{2}(\mathbf{a}_n+\mathbf{a}_{n+1})\Delta t
 $$
 
 For smooth position-dependent conservative forces, fixed-step Verlet is second-order accurate, symplectic and time-reversible in exact arithmetic. Energy error is generally bounded/oscillatory in suitable stable regimes, not identically zero. Orbital phase and apsidal orientation can still drift; this is why undisturbed trajectories use the Kepler solver. Strong thrust, discontinuous forces, velocity-dependent drag and constraints require appropriate force handling; do not assume the symplectic properties extend to them.
@@ -103,7 +103,7 @@ void Step(ref DynamicState s, double t, double dt)
 }
 ~~~
 
-The first step computes a0; subsequent steps can reuse the previous a1, so one new acceleration evaluation per step is sufficient when endpoint inputs are unchanged. External acceleration commands are step-local and additive; absence of a command in the next step clears external acceleration and invalidates a cached total if it changed. Invalidate the cache if a command, thrust, orientation, parent or mass changes the acceleration at the current endpoint. Evaluate moving parent states at both times from consistent snapshots. For constant thrust over a step, use that same prescribed thrust in both kicks; split steps at known discontinuities if needed. Apply instantaneous impulses at defined tick boundaries. If drag or other velocity-dependent forces are introduced, use an appropriate extended or alternative integrator.
+The first step computes a0; subsequent steps can reuse the previous a1, so one new acceleration evaluation per step is sufficient when endpoint inputs are unchanged. External acceleration commands are step-local and additive; absence of a command in the next step clears external acceleration and invalidates a cached total if it changed. Invalidate the cache if a command, thrust, orientation, parent or mass changes the acceleration at the current endpoint. Evaluate moving parent states at both times from consistent snapshots. Because celestial sources are permanently Keplerian, precompute their world states at t and t + dt in parent-before-child order. The second acceleration evaluation uses both the object's new position and the source's new position. No global intermediate integration barrier is required. For constant thrust over a step, use that same prescribed thrust in both kicks; split steps at known discontinuities if needed. Apply instantaneous impulses at defined tick boundaries. If drag or other velocity-dependent forces are introduced, use an appropriate extended or alternative integrator.
 
 The exact tick rate remains open (20 and 60 TPS are initial benchmark candidates). The externally triggered owner thread uses a fixed dt for the run, independent of rendering or overload. See [thread scheduling and snapshots](architecture.md#planned-externally-clocked-simulation-thread). Choose dt from convergence tests, shortest expected orbital timescales and close-approach requirements; smaller steps improve accuracy but increase cost. Avoid replacing many Dynamic steps with one huge step during time warp. Limit warp or substep active motion.
 
@@ -186,7 +186,7 @@ $$
 
 For classical elements with active right-handed rotations of column vectors, P and Q are the first two columns of Rz(Ω) Rx(i) Rz(ω). Alternatively choose P from the eccentricity direction and Q = ĥ × P; in a circular case select P from the epoch radius and set phase accordingly. Convert back to world position and velocity using the parent's state at t. Document the mapping from this mathematical z-up convention to Godot's coordinate convention; do not mix reference axes.
 
-For hyperbolic/parabolic trajectories, the elliptic formula above is invalid. Extend with hyperbolic Kepler equation M = e sinh H − H, Barker's equation for parabolic orbits, or preferably a tested universal-variable Kepler propagator using Stumpff functions. Until supported, keep such objects Dynamic (or use an explicitly implemented ballistic model only when gravity is absent). Do not silently clamp e or a into elliptic ranges.
+For hyperbolic/parabolic trajectories, the elliptic formula above is invalid. Extend with hyperbolic Kepler equation M = e sinh H − H, Barker's equation for parabolic orbits, or preferably a tested universal-variable Kepler propagator using Stumpff functions. Until supported, keep ordinary objects with such trajectories Dynamic (or use an explicitly implemented ballistic model only when gravity is absent). Reject unsupported celestial trajectories; they cannot fall back to Dynamic. Do not silently clamp e or a into elliptic ranges.
 
 Analytic propagation means an exact solution of the chosen two-body differential equation in mathematical real arithmetic, evaluated numerically. Root tolerances, floating point and clock representation still cause finite error, but unchanged reference data prevents cumulative per-tick integration drift.
 
@@ -204,9 +204,9 @@ void EnterDynamic(ulong objectId, double time);
 
 Candidate fields: mode discriminator, parent ID, state epoch, last external disturbance time, dynamic acceleration cache, and a mode-specific payload or index into a separately managed unmanaged pool. Measure actual struct size and locality before choosing inline storage versus separate pools. Preserve IDs through transitions and avoid exposing stale refs; do not add managed references to ArrayPage<T> where T : unmanaged. A query for a Dynamic object returns its state at the published tick (or defined interpolation/prediction), not arbitrary exact past/future state; Keplerian objects support analytical arbitrary-time evaluation within the validity interval of their trajectory. Queries must not mutate canonical state.
 
-Tick phases: (1) owner drains commands, determines interactions and prepares immutable parent/force snapshots; (2) page-based workers integrate assigned Dynamic objects and perform only independent calculations; (3) owner completes transitions/events and publishes a consistent state. Keplerian objects do not need integration every tick. Use time-consistent parent hierarchy evaluation, no parent cycles, and deterministic ordering or immutable snapshots. Handle lifecycle, reparenting and changes to mass/μ at explicit boundaries. A mode change must not invalidate stable IDs or refs unexpectedly.
+Tick phases: (1) owner drains commands, determines ordinary-object interactions, evaluates the celestial hierarchy at both step endpoints and prepares immutable parent/force snapshots; update the celestial spatial index if used, with time-consistent or conservative endpoint coverage; (2) page-based workers independently complete full Velocity Verlet steps for assigned Dynamic objects using those snapshots; (3) owner joins workers, completes ordinary-object transitions/events, updates any ordinary-object spatial index and publishes a consistent state. Celestial bodies are never sent through the Dynamic integrator. Keplerian objects do not need integration every tick. Use time-consistent parent hierarchy evaluation, no parent cycles, and deterministic ordering or immutable snapshots. Handle lifecycle, reparenting and changes to mass/μ at explicit boundaries. A mode change must not invalidate stable IDs or refs unexpectedly.
 
-Godot renders observer-relative float positions and handles local collision/gameplay, with one authority for each object's state. Activate local interaction bodies before contact; exchange impulses or transfer integration authority under a defined contract, never integrate the same gravity/thrust twice. If Godot is temporarily authoritative for a local interaction, recover its position AND velocity in the correct inertial frame at handoff. Local proximity and rendering are independent of analytic propagation.
+Godot renders observer-relative float positions and handles local collision/gameplay, with one authority for each object's state. Activate ordinary local interaction bodies before contact; celestial bodies remain prescribed collision geometry and cannot receive impulses that change their motion. exchange impulses or transfer integration authority under a defined contract, never integrate the same gravity/thrust twice. If Godot is temporarily authoritative for a local interaction, recover its position AND velocity in the correct inertial frame at handoff. Local proximity and rendering are independent of analytic propagation.
 
 Nearby/far queries should use a spatial index or conservative bounds over a time interval as needed; lazy propagation alone does not solve spatial search. Cache sampled results per time/frame if useful. Skipping integration does not eliminate the cost of scanning mixed pages, parent evaluation, queries or storage. Benchmark active/idle populations before claiming scalability.
 
@@ -215,7 +215,7 @@ For multiplayer, the authoritative host owns simulation time, mode transitions a
 ## 7. Future extensions and limits
 
 - Patched conics: model one dominant primary at a time. Detect entry/exit of a sphere of influence, evaluate the old trajectory at the crossing time, transform into the new primary frame and construct a new orbit preserving world position/velocity. The transition is an approximation to real multi-body gravity. Avoid rapid boundary switching; detect events even during time warp or lazy evaluation. For a small body on a roughly circular orbit a common Laplace SOI approximation is r_SOI ≈ a_parent (m/M)^(2/5); it is not a physical discontinuity.
-- Surface collision, atmosphere, perturbations, docking constraints and full N-body simulation can be added as distinct capabilities. If they are enabled, a pure Kepler trajectory is only valid where those effects are negligible or intentionally excluded.
+- Surface collision, atmosphere, perturbations, docking constraints can be added as distinct capabilities for ordinary objects. Full N-body celestial dynamics would require revisiting the permanent Keplerian policy and is not part of this design. If they are enabled, a pure Kepler trajectory is only valid where those effects are negligible or intentionally excluded.
 - Inactive objects can be evaluated after long intervals without replaying physics ticks, provided their parent, trajectory and relevant events remain valid. Detect impacts, escape and SOI crossings before blindly jumping past them.
 - Time warp should advance Kepler trajectories cheaply while respecting scheduled events and active Dynamic integration constraints.
 
@@ -226,7 +226,7 @@ The initial command-driven movement milestone deliberately excludes gravity and 
 1. Extend Vector3d with tested arithmetic, dot/cross/norm and finite checks; define coordinate/time/parent conventions.
 2. Implement basic tagged commands, an externally triggered owner thread, sequential fixed-step constant-acceleration movement and a Godot visualization using published snapshots. Then add page-parallel execution, dominant-source gravity and full Velocity Verlet with acceleration cache invalidation.
 3. Implement bound-orbit state conversion and propagation, including circular/equatorial handling. Choose canonical epoch representation and explicit unsupported-orbit policy.
-4. Implement transitions, configurable quiet interval and collision/interaction activation. Add parent/event handling and unified state queries.
+4. Implement the permanently Keplerian celestial hierarchy, endpoint snapshots and ordinary-object transitions, configurable quiet interval and collision/interaction activation. Add parent/event handling and unified state queries.
 5. Integrate observer-relative output, local Godot handoff, persistence, and eventually networking/time warp. Profile before optimizing storage and scheduling.
 
 | Test | Expected result |
@@ -238,7 +238,9 @@ The initial command-driven movement milestone deliberately excludes gravity and 
 | High e and near-parabolic/radial/escape cases | Converged result or explicit unsupported/failure result; no NaN |
 | Verlet against Kepler reference at fixed physical duration | In smooth regimes, halving dt reduces global error by about four in the asymptotic range |
 | Energy and angular momentum without thrust | Kepler invariants within numeric tolerance; bounded Verlet energy error in tested stable regimes, no claim of exact conservation |
-| Dynamic ↔ Keplerian (including repeated transitions) | Same position/velocity at boundary, no double impulse or spurious jump; track accumulated transition error |
+| Celestial mode invariant | Stars, planets and moons never enter Dynamic, including under invalid commands, proximity, collision and propagation failure |
+| Celestial endpoint snapshots | Parent-before-child states at both endpoints; identical ordinary-object results regardless of page processing order |
+| Dynamic ↔ Keplerian (ordinary objects, including repeated transitions) | Same position/velocity at boundary, no double impulse or spurious jump; track accumulated transition error |
 | Prograde/retrograde and plane-change impulses | Correct changed energy, apsides and inclination; unbound state handled |
 | Quiet timer, active thrust, collision risk, proximity hysteresis | Correct transition rules, no flapping, no premature sleep |
 | Parent motion and reparenting; two observers | Consistent world position/velocity, independent local origins |
