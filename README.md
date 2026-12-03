@@ -23,6 +23,7 @@ Build a playable vertical slice before attempting a complete universe or distrib
 - [Orbitum — physics and orbital simulation](docs/orbitum/physics.md)
 - [Multiplayer design](docs/networking.md)
 - [Roadmap](docs/roadmap.md)
+- [Development milestones and screenshots](docs/milestones.md)
 - [Orbitum — performance history and benchmark protocol](docs/orbitum/performance.md)
 
 ## Technology
