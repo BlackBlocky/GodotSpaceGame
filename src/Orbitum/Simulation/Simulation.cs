@@ -29,10 +29,12 @@ public class Simulation(ILogger logger)
 
     public ulong PassedTicks { get; private set; } = 0;
 
-    public readonly Object SpaceObjectOutputsLock = new();
+    private readonly Object spaceObjectOutputsLock = new();
     // Lock the bag with lock(SpaceObjectOutputsLock) before using it. (Thread safety)
-    public ConcurrentBag<List<SpaceObjectOutput>> SpaceObjectOutputs { get; private set; } = [];
-    private ConcurrentBag<List<SpaceObjectOutput>> spaceObjectOutputsBuffer = []; // Used as an buffer
+    private List<List<SpaceObjectOutput>> spaceObjectOutputsBufferCurrent = [];
+    private List<List<SpaceObjectOutput>> spaceObjectOutputsBufferNext = [];
+    private List<List<SpaceObjectOutput>> spaceObjectOutputsBufferRequested = []; // Third buffer used for reading.
+    private bool newOutputAvailable = false;
 
     // ================= Source =================
 
@@ -139,6 +141,26 @@ public class Simulation(ILogger logger)
         }
     }
 
+
+
+    // Warning: Requesting will override content of earlier requested output list! (Thread-Safe)
+    // Will return null if there is no new data.
+    public List<List<SpaceObjectOutput>>? RequestSpaceObjectOutput() {
+        lock (spaceObjectOutputsLock)
+        {
+            if (!newOutputAvailable) return null;
+
+            (spaceObjectOutputsBufferCurrent, spaceObjectOutputsBufferRequested) =
+                (spaceObjectOutputsBufferRequested, spaceObjectOutputsBufferCurrent);
+
+            // Clear current
+            foreach (List<SpaceObjectOutput> item in spaceObjectOutputsBufferCurrent) item.Clear();
+            newOutputAvailable = false;
+
+            return spaceObjectOutputsBufferRequested;
+        }
+    }
+
     public void DoTick(double dt) {
 
         double simTime = PassedTicks * dt;
@@ -155,12 +177,17 @@ public class Simulation(ILogger logger)
             }
         });
 
-        Parallel.ForEach(spaceObjects, page =>
-        {
+        // Validate output-buffer sizes (Only resize BufferNext, because others could cause race conditions)
+        while (spaceObjectOutputsBufferNext.Count < spaceObjects.Count)
+            spaceObjectOutputsBufferNext.Add(new(PAGE_SIZE));
+
+        // Calculate step
+        Parallel.For(0, spaceObjects.Count, index => {
+
+            ArrayPage<SpaceObject>? page = spaceObjects[index];
+
             if (page == null) return;
             if (page.slotsTaken == 0) return;
-
-            List<SpaceObjectOutput> updated = new(PAGE_SIZE);
 
             for (int i = 0; i < page.Array.Length; i++)
             {
@@ -170,22 +197,21 @@ public class Simulation(ILogger logger)
                 current.DynamicPhysicsStep_Apply();
                 current.UpdateRelativePosition(Vector3d.Zero); // DEBUG: Zero for now, later player pos (or cam pos)
 
-                updated.Add(new SpaceObjectOutput(current.Id, current.RelativePosition, current.Rotation));
+                // Node: Page-Index = BufferList-Index
+                spaceObjectOutputsBufferNext[index].Add(new SpaceObjectOutput(current.Id, current.RelativePosition, current.Rotation));
             }
-
-            spaceObjectOutputsBuffer.Add(updated);
         });
 
         // Switch buffers
-        lock (SpaceObjectOutputsLock)
+        lock (spaceObjectOutputsLock)
         {
-            ConcurrentBag<List<SpaceObjectOutput>> other;
-            other = SpaceObjectOutputs;
+            (spaceObjectOutputsBufferCurrent, spaceObjectOutputsBufferNext)
+                = (spaceObjectOutputsBufferNext, spaceObjectOutputsBufferCurrent);
 
-            SpaceObjectOutputs = spaceObjectOutputsBuffer;
-            spaceObjectOutputsBuffer = other;
+            newOutputAvailable = true;
         }
-        spaceObjectOutputsBuffer.Clear();
+        foreach (List<SpaceObjectOutput> item in spaceObjectOutputsBufferNext) item.Clear();
+
 
         PassedTicks++;
         logger.Info($"Passed Tick, total: {PassedTicks}");
