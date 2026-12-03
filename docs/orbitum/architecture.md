@@ -1,10 +1,10 @@
 # Orbitum — implementation and simulation architecture
 
-> Reviewed 2026-11-25 (partial review). Written by ChatGPT (OpenAI) from the owner's design decisions and the source on main. The storage foundation, cleanup method and externally triggered tick skeleton are implemented; physics, scheduled cleanup, snapshots and multiplayer remain planned. No build, tests or benchmarks were run for this documentation.
+> Reviewed 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design decisions, source on main and owner-reported runtime output. The first movement and Godot output milestone is reached; gravity, orbital propagation, automatic scheduling and gameplay remain planned. No independent build, stress test or benchmark was run.
 
 ## Purpose and boundaries
 
-Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. Godot's SpaceEngine starts Core.CoreSimulationLoop on a dedicated Thread in _Ready. A non-repeated Space key event requests a tick via SemaphoreSlim; Core waits with cancellation and calls Simulation.DoTick at a fixed 60 TPS configuration. DoTick currently only increments passedTicks and logs; there is no automatic physics clock, integration or snapshot output yet.
+Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. Godot's SpaceEngine starts Core.CoreSimulationLoop on a dedicated Thread in _Ready. A non-repeated Space key event requests a tick via SemaphoreSlim; Core waits with cancellation and calls Simulation.DoTick at a fixed 60 TPS configuration. Core drains pending commands before DoTick under simulationLock. DoTick integrates motion and publishes page-local output buckets. Godot requests a tick and tries to consume the latest available output on Space; there is no automatic physics clock or rendered movement yet.
 
 Orbitum owns physical state and object IDs, not the gameplay meaning of an object. Godot can associate ID 112 with a station module, inventory, health, oxygen, player interactions and rendering. These semantics do not belong in the simulation core.
 
@@ -13,6 +13,8 @@ Orbitum owns physical state and object IDs, not the gameplay meaning of an objec
 | File | Responsibility |
 | --- | --- |
 | [Core.cs](../../src/Orbitum/Core/Core.cs) | External tick signaling and simulation loop |
+| [CommandManager.cs](../../src/Orbitum/Core/CommandManager.cs) | Tagged command dispatch and reusable pending/processing lists |
+| [SpaceObjectOutput.cs](../../src/Orbitum/Simulation/SpaceObjectOutput.cs) | Value-copy presentation record |
 | [ILogger.cs](../../src/Orbitum/ILogger.cs) | Host-independent logging interface |
 | [Simulation.cs](../../src/Orbitum/Simulation/Simulation.cs) | Object lifecycle, lookup and page directory |
 | [ArrayPage.cs](../../src/Orbitum/Simulation/ArrayPage.cs) | Generic unmanaged array and occupancy counter |
@@ -31,9 +33,11 @@ Orbitum owns physical state and object IDs, not the gameplay meaning of an objec
 | Position, Velocity | Vector3d | Three doubles each |
 | Rotation | System.Numerics.Quaternion | Four floats |
 | Mass | double | Physical mass |
-| RelativePosition | Vector3df | Three floats; reserved for Godot-relative output |
+| RelativePosition | Vector3df | Three floats; computed from double position minus origin |
+| Acceleration | Vector3d | Tick-local external acceleration; reset after calculation |
+| NextPosition, NextVelocity | Vector3d | Private staging fields for two-phase integration |
 
-The current constructor does not set validity; the allocator sets it explicitly. A new array contains default structs, with validity false. Invalidated slots can retain old IDs and physical data until reused: validity is **not** inferred from ID. Rotation integration and relative-position calculations do not exist yet. The exact struct size should be measured using Unsafe.SizeOf rather than assumed.
+The current constructor does not set validity; the allocator sets it explicitly. A new array contains default structs, with validity false. Invalidated slots can retain old IDs and physical data until reused: validity is **not** inferred from ID. Rotation integration is not implemented. Relative-position conversion is implemented; the current origin is Vector3d.Zero. The exact struct size should be measured using Unsafe.SizeOf rather than assumed.
 
 ## Implemented: paged object pool
 
@@ -113,7 +117,7 @@ Let r be the number of recycled indices, p the directory length, B the page capa
 | Add/remove ID mapping | Average O(1), insertion amortized |
 | Allocate page | O(B) initialization |
 | Release page reference | O(1), excluding GC |
-| Planned page scan | O(p + a * B), plus physical computation |
+| Page scan | O(p + a * B), plus physical computation |
 
 Occasional heap, dictionary or list resizing copies internal storage. The global recycling heap and directory can retain memory from historical peak usage even after pages are released. The GC may reclaim released arrays only after all references are gone and does not necessarily return memory immediately to the OS.
 
@@ -123,95 +127,35 @@ Cleanup releases pages with zero occupancy and removes trailing null directory e
 
 ## Planned: tagged simulation commands and command buffer
 
-The public simulation boundary should accept an ordered batch of commands with each external tick request; the owner consumes it at the start of that physics tick. Godot, tests and eventually the authoritative multiplayer host supply inputs; Orbitum owns state mutation and returns published results. Keep the existing lifecycle and mutable-ref APIs as internal/bootstrap mechanisms until a safe public command/query boundary is implemented. Do not expose recyclable slot indices as object identities.
+The basic tagged command manager is now implemented in [CommandManager.cs](../../src/Orbitum/Core/CommandManager.cs). The heading is retained for existing documentation links; the bounded per-tick handoff described below remains planned.
 
-### Representation and extensibility
+### Implemented command manager
 
-Use a tagged value type rather than a heterogeneous list of interface implementations. This avoids boxing individual struct commands and permits contiguous storage. The command type selects the operation and, if necessary, the type of additional payload. Example API and layout (illustrative, not implemented):
+The private readonly SimulationCommand struct contains Type, ObjectId, Vector and PayloadIndex. Pending and processing command lists and their typed spawn payload lists are reused (initial capacity 64). Producers append under commandLock. ProcessCommands serializes dispatch with processLock, swaps both pending/processing pairs under commandLock, clears the new pending lists and then dispatches the captured batch in insertion order. Producers can enqueue new commands during dispatch for a later batch.
 
-~~~csharp
-public enum CommandType : byte
-{
-    Invalid = 0,
-    Accelerate,
-    Teleport,
-    SetVelocity,
-    RemoveObject,
-    // Future:
-    SpawnObject,
-    SetOrbit
-}
+| Command | Current implementation |
+| --- | --- |
+| AccelerateGlobal | Adds a world-space acceleration vector to the target's tick-local accumulator |
+| AccelerateRelative | Warning-only stub; no public helper yet |
+| Teleport | Replaces position, preserves velocity |
+| SetVelocity | Replaces velocity |
+| SpawnObject | Uses typed payload index; allocates a stable ID; job-ID-to-object-ID result is still TODO |
+| RemoveObject | Removes by stable ID |
+| SetOrbit | Warning-only stub |
 
-internal struct SimulationCommand
-{
-    public CommandType Type;
-    public ulong ObjectId;
-    public Vector3d Vector;
-    public int PayloadIndex;
-}
-~~~
-
-| Command | Inline Vector | PayloadIndex |
-| --- | --- | --- |
-| Accelerate | Object-local acceleration in m/s² | -1 |
-| Teleport | World position in metres | -1 |
-| SetVelocity | World velocity in m/s | -1 |
-| RemoveObject | Unused | -1 |
-| SpawnObject (future) | Unused | Index in spawn payloads |
-| SetOrbit (future) | Unused | Index in orbit payloads |
-
-The first implementation needs only the tag, object ID and inline vector; add PayloadIndex and typed payload storage when a complex command is actually introduced. The eventual layout above is a candidate, not a fixed binary ABI. Use an invalid zero tag and initialize unused payload indices to -1 through controlled construction; default structs otherwise contain zero. Measure actual size/padding rather than assuming packed layout.
-
-The reusable CommandBuffer owns a List<SimulationCommand> and, as needed, separate typed List<OrbitPayload>, List<SpawnPayload>, etc. Payloads should be value types without managed references where practical. A payload index is a logical reference to a zero-based element within the buffer, not an address. The CommandType already identifies the correct typed array: only **one** PayloadIndex is needed. For example, SetOrbit(index=0) refers to orbitPayloads[0], whereas SpawnObject(index=0) refers to spawnPayloads[0]. No second array-selector index, raw pointer, unsafe dereferencing, generic byte arena or custom allocator is required.
-
-~~~csharp
-// Conceptual CommandBuffer method, once orbit payloads exist.
-public void SetOrbit(ulong id, OrbitPayload orbit)
-{
-    int index = orbitPayloads.Count;
-    orbitPayloads.Add(orbit);
-    commands.Add(new SimulationCommand
-    {
-        Type = CommandType.SetOrbit,
-        ObjectId = id,
-        PayloadIndex = index
-    });
-}
-~~~
-
-Dispatch with a switch on Type; validate the payload index against the matching list before accessing it. Typed public helper methods construct valid entries and hide internal storage and payload indices. Store commands in insertion order. The lists can grow without invalidating logical indices, provided entries are not reordered or removed independently. Clear all lists together only after ownership has been returned by the simulation worker (or after a synchronous test step has returned) and readers have finished; retain capacity for reuse. No allocation-free guarantee is made until measured (growth, logging and other work can allocate). Do not retain a payload index outside its buffer/batch or store it as persistent object state. No concurrent edits to a submitted buffer; a producer must wait or use a separately owned buffer.
+Existing-target movement commands validate ID lookup and slot validity. Payload indices are logical indices into the matching typed list, not addresses; the tag identifies which list to use. Spawn payloads contain job ID, position, velocity, quaternion and mass. General nonfinite-input validation, explicit payload bounds checks and structured command results remain open.
 
 ### Public API and tick semantics
 
-~~~csharp
-// Illustrative caller code; method names/signatures may evolve.
-commands.Accelerate(50, localAcceleration);
-commands.Teleport(72, worldPosition);
-commands.SetVelocity(72, worldVelocity);
-// On success ownership transfers; on failure the caller retains the batch.
-if (simulation.TryRequestTick(commands))
-    commands = AcquireWritableBuffer();
-// Otherwise retain pending commands and handle backpressure.
-~~~
+Core currently drains pending commands under simulationLock immediately before each DoTick. ProcessCommandsOnly also permits synchronous command dispatch under the same lock without integrating a tick. The semaphore counts tick requests independently of the pending command list: commands are not bound to particular queued requests yet. Accelerations are additive, remain constant for both endpoint evaluations in the current integrator, and reset after calculation. No new acceleration command means no external acceleration for the next step.
 
-- Commands are consumed in insertion order by the single simulation owner before any physics workers start. Do not parallelize command processing initially: commands may target the same object, and spawn/remove operations change the dictionary, pages and recycling queue.
-- Resolve targets by stable ulong ID through objectIdToIndex, then validate existence and slot identity. Never write to the shared invalidObject dummy. Invalid IDs, unknown tags, malformed payloads and nonfinite vectors must be rejected/reported rather than corrupting state. Proposed policy: reject an invalid command individually and continue the batch; results/events report failures. Exact result API remains open.
-- Acceleration commands apply only to the current fixed step, not indefinitely. Multiple acceleration commands for an object add together. No command in a subsequent step means zero **external** acceleration, not zero velocity or zero gravitational acceleration. Use a separate tick-local external accumulator (or a timestamped/sparse equivalent), not the cached total acceleration from the integrator. Reset it between steps and on slot reuse.
-- Accelerate initially uses object-local axes. Transform the vector by the object's normalized orientation at command execution into the simulation's inertial frame; keep that world acceleration constant over the step in the first implementation. Document the forward-axis convention and test rotation; a future ReferenceFrame.Local/World option can support explicitly inertial inputs. An acceleration is not a force or an instantaneous velocity impulse.
-- Teleport changes position at the tick boundary; preserve velocity by default unless a separate SetVelocity command changes it. SetVelocity replaces the velocity. Both invalidate any old orbit and acceleration cache; if an ordinary object is previously Keplerian, sample the outgoing state at the current time and enter Dynamic before applying the edit. Reject Accelerate, Teleport and SetVelocity for celestial bodies; explicit validated orbital configuration edits are separate and must preserve their Keplerian-only policy. Future SetOrbit explicitly replaces the trajectory at the boundary and may intentionally change position/velocity; validate its parent/epoch and clear superseded pending motion inputs as appropriate.
-- RemoveObject removes the ID and discards pending acceleration for that object. Later commands for that removed ID are invalid, even if its slot has been reused. Future SpawnObject uses a typed payload and reports the allocated stable ID; do not require a caller to guess the allocator's next ID. Define same-batch spawn referencing and conflicting SetOrbit/acceleration semantics before adding those features.
-- After processing, freeze tick inputs and snapshots, then integrate each Dynamic object once using the combined external and internal accelerations. Publish consistent results after workers join. For ordinary objects, a nonzero external acceleration activates Dynamic Mode before application; Keplerian objects without disturbances need no per-tick integration. The batch is not a transaction with automatic rollback. Do not replay one-shot commands implicitly across substeps or catch-up ticks; continuous acceleration must be supplied for each intended step.
+Future AccelerateRelative transforms local acceleration by a normalized orientation into world coordinates at the command boundary. For ordinary objects, disturbances activate Dynamic Mode when hybrid transitions are implemented. Celestial bodies remain permanently Keplerian; reject incompatible motion commands rather than activate Dynamic. Explicit validated trajectory edits are separate. These celestial restrictions are design rules, not yet implemented.
 
-For C commands, routing costs average O(C) for existing-object lookups plus the actual command operations (including lifecycle costs). No object should scan the whole command list. Use the existing page storage and choose the accumulator layout by measurement; no parallel command execution or per-object heap allocation is necessary for this design.
+### Remaining work
 
-### Incremental implementation and verification
+Bind commands to accepted fixed-step requests using bounded ownership transfer and backpressure; validate numeric inputs and return spawn job results. Add relative acceleration, orbital payloads and tests for invalid/removed targets, ordering, slot reuse, acceleration reset and concurrent submission. Keep commands and payloads paired through swaps. Never retain a payload index beyond its batch or write to the invalidObject dummy.
 
-1. Add basic tagged commands, reusable buffers and an externally triggered owner thread, with single-threaded dispatch and object-local acceleration. Implement the sequential fixed-step movement test without gravity: position += velocity * dt + acceleration * (0.5 * dt²); velocity += acceleration * dt. This is the constant-acceleration specialization of Velocity Verlet.
-2. Render moving objects in Godot (e.g. a test population of 1,000 objects), using Orbitum as the authority. Verify known trajectories, constant velocity after commands stop, multiple acceleration commands, rotated local axes, invalid/removed IDs, ordering and slot reuse. Use the fixed simulation clock from the beginning; add page-parallel execution once sequential correctness is established.
-3. Add internal gravity and full Velocity Verlet with endpoint acceleration evaluation and cache invalidation. Later add Keplerian transitions and typed payload lists for commands such as SetOrbit and SpawnObject. See [physics](physics.md).
-4. Test payload bounds and type routing, reused buffers and no stale payload references. Compare sequential/parallel physics outcomes; benchmark allocation and command dispatch under representative loads. No implementation or performance result is claimed.
-
-Commands also provide a future foundation for recording/replaying tick inputs and authoritative network requests. Serialize explicit command fields and typed payload data, never raw memory, local payload indices alone or pointers. Host-side validation, permission checks, stable ordering, tick IDs and initial state are required; command ordering by itself does not guarantee bitwise determinism across platforms.
+Commands are a future foundation for replay and network inputs. Serialize explicit fields rather than raw memory or pointers; tick IDs, stable ordering, initial state and authoritative validation remain necessary. Command order alone does not guarantee bitwise cross-platform determinism.
 
 ## Planned: externally clocked simulation thread
 
@@ -239,7 +183,7 @@ sequenceDiagram
 - Fixed simulation time is distinct from monotonic wall-clock scheduling and render time. A host callback or rendering stall can delay request production; an external clock cannot guarantee real-time progression if its producer stalls. Godot may issue catch-up requests within its own physics-step limits. A future independent monotonic scheduler can drive the same worker when tighter wall-clock independence is needed.
 - Do not automatically increase dt, reduce the integration rate based on load, or stretch a step to match frame duration. Variable dt can undermine Verlet accuracy and long-term stability. Reduce nonessential queries/publication/render work, use lazy Kepler propagation, and profile before increasing load. A deliberate change of fixed rate at a controlled session boundary is a separate configuration decision.
 
-The current prototype already uses SemaphoreSlim(0), CancellationTokenSource and a dedicated Thread with manual Space-key requests. Its semaphore is unbounded, no command queue exists, and the host does not yet retain/join the thread or call Stop on exit. The following describes the target extension.
+The current prototype already uses SemaphoreSlim(0), CancellationTokenSource and a dedicated Thread with manual Space-key requests. Its semaphore is unbounded; the implemented pending command lists are drained independently of individual tick requests. The host does not yet retain/join the thread or call Stop on exit. The following describes the target extension.
 
 ### Request handoff and backpressure
 
@@ -253,7 +197,7 @@ Use reusable buffers with exclusive ownership transfer. With at most one in-flig
 
 ### Snapshot publication and smooth rendering
 
-Publish completed, timestamped snapshots (tick number, simulation time, stable IDs, positions, velocities and orientations as required) after all page workers join. The host reads immutable snapshots or leased read-only buffers, never live mutable SpaceObject refs. An atomic reference swap with immutable data is a simple starting point; pooled/double/triple buffers require reader lifetime management so a writer never overwrites a buffer still being read. Do not assume a two-buffer swap alone makes concurrent reading safe. Keep reliable lifecycle/command-result events separately from latest-state publication so dropping an intermediate render snapshot cannot lose events. Snapshot creation and copying costs must be measured; publish only the required data, not necessarily a second entire universe.
+The current triple-buffer publication exposes IDs, relative positions and rotations after all page workers join; timestamp and velocity metadata are not included. The target is to publish completed, timestamped snapshots (tick number, simulation time, stable IDs, positions, velocities and orientations as required). The host reads immutable snapshots or leased read-only buffers, never live mutable SpaceObject refs. An atomic reference swap with immutable data is a simple starting point; pooled/double/triple buffers require reader lifetime management so a writer never overwrites a buffer still being read. Do not assume a two-buffer swap alone makes concurrent reading safe. Keep reliable lifecycle/command-result events separately from latest-state publication so dropping an intermediate render snapshot cannot lose events. Snapshot creation and copying costs must be measured; publish only the required data, not necessarily a second entire universe.
 
 Godot renders from the latest two suitable snapshots at a presentation time normally delayed by about one simulation step (50 ms at 20 TPS; about 16.67 ms at 60 TPS), potentially more if delivery jitter requires it. Match objects by stable ID and use the actual snapshot timestamps, not the number of rendered frames:
 
@@ -273,133 +217,66 @@ Start the worker explicitly after initialization; reject requests before startup
 
 Test empty batches, ordered bursts, rejected submissions, buffer lifetime, same-object commands, one-shot versus held input, fixed dt despite variable render rate, catch-up/overload, shutdown while idle and while busy, worker failure, snapshot consistency and interpolation discontinuities. Measure request-to-start latency, tick execution time (including workers/publication), backlog depth, wall/simulation lag, CPU/GC and missed deadlines. For real-time operation at a configured rate, average work must fit within the step budget with enough headroom for jitter. A dedicated thread does not create extra CPU capacity.
 
-## Planned: fixed-step parallel simulation
+## Implemented: fixed-step parallel simulation
 
-Use page-sized work items as the default scheduling unit. A page is both a storage container and a contiguous work package. No per-object lookup, sorting or temporary object list is needed for tick iteration.
+At the configured 60 TPS, DoTick derives t = PassedTicks * dt and runs two synchronous page-parallel passes. Both skip null/empty pages and invalid slots. The first uses Parallel.ForEach to call DynamicPhysicsStep_CalcNext(dt, t), storing NextPosition and NextVelocity and clearing external acceleration. The second uses indexed Parallel.For to apply both staged values, calculate relative float coordinates (currently zero origin), and write SpaceObjectOutput values into the corresponding page bucket. The return from each parallel loop is a synchronization barrier. The owner publishes outputs and increments PassedTicks.
 
-```csharp
-// Illustrative planned code; not yet part of Simulation.
-Parallel.For(0, spaceObjects.Count, pageIndex =>
-{
-    var page = spaceObjects[pageIndex];
-    if (page is null || page.slotsTaken == 0)
-        return;
+~~~mermaid
+flowchart TD
+    A["Drain commands under simulationLock"] --> B["Parallel.ForEach: calculate next position and velocity"]
+    B --> C["All calculation workers complete"]
+    C --> D["Grow exclusive Next output buffer if needed"]
+    D --> E["Parallel.For: apply state, calculate relative position, fill page buckets"]
+    E --> F["All output workers complete"]
+    F --> G["Publish completed buffer; clear new write buffer"]
+    G --> H["Increment tick counter"]
+~~~
 
-    for (int i = 0; i < page.PageSize; i++)
-    {
-        ref SpaceObject obj = ref page.Array[i];
-        if (!obj.isValid)
-            continue;
+The full Velocity Verlet formula is implemented with two acceleration evaluations at t and t + dt; gravity currently returns zero, so motion is constant-acceleration within a tick. All valid objects currently use the dynamic integrator; hybrid mode dispatch is not implemented.
 
-        UpdateObject(ref obj, deltaTime);
-    }
-});
-```
+Parallel.For uses worker scheduling, not one dedicated thread per page. Benchmark sequential versus parallel paths, especially for small populations; 128 is a design choice, not a measured optimum. Do not mutate the page directory, ID map, slot allocator or object lifetimes while workers run. Public mutable ref APIs remain unsafe for unrestricted concurrent use.
 
-Parallel.For uses worker scheduling rather than creating a thread per page. A worker may process several pages; the number of nonempty pages bounds useful page-level concurrency. Smaller pages improve scheduling granularity and release granularity but increase allocations and metadata. At low page counts or unequal work, sequential execution or subdivision may be preferable. Benchmark 64, 128, 256, 512 and 1024 slots; do not treat 128 as a measured optimum. Consider sequential, parallel and automatic execution modes.
+### Planned gravity extension
 
-### Tick phases and thread safety
-
-1. **Preparation (single owner):** process the tagged command buffer sequentially in insertion order; allocate/remove/reparent objects, perform cleanup, freeze external acceleration inputs. Evaluate celestial bodies in parent-before-child order at both t and t + dt, then freeze a read-only gravity/reference snapshot containing both endpoint positions. Update any celestial spatial index before workers start; its queries must be consistent with the relevant endpoint or conservatively cover the entire step.
-2. **Calculation (parallel workers):** update only assigned objects. Do not mutate the page directory, ID dictionary, IndexQueue, occupancy counts or object lifecycle. Shared physical inputs must be stable for the tick. Each Dynamic object evaluates gravity against the matching celestial endpoint and completes its entire Velocity Verlet step independently. No global barrier between the position and velocity calculations is necessary because gravitational sources are prescribed and receive no feedback from ordinary objects.
-3. **Publication (single owner):** wait for all workers, update any ordinary-object spatial index from completed positions, and publish consistent results and events to Godot/network readers.
-
-External commands and readers need synchronization or snapshots. The current public ref APIs are not safe for unrestricted external access or concurrent mutation. No full second world buffer is inherently required for independent updates; cross-object dependencies require snapshots or staged calculations. Do not retain mutable refs across lifecycle changes, even within a tick boundary.
+Evaluate permanently Keplerian celestial sources in parent-before-child order at both endpoints before workers start; publish immutable source data and, if needed, a time-consistent spatial index. Ordinary objects have no gravitational feedback on sources. Therefore each worker can complete a full Verlet calculation independently without a global barrier between the two acceleration evaluations. The implemented CalcNext/Apply separation remains useful for consistent staged state and output. Cleanup scheduling, spatial queries and mode transitions are future work.
 
 ## Planned: page-local rendering snapshot buckets
 
-The selected output structure is a collection of reusable sublists, one per simulation page, rather than a flattened array or a list tied to worker-thread identities. Each sublist contains compact value copies of every valid SpaceObject in that page, containing only presentation-relevant fields (stable ID, position, orientation, and velocity when needed). The external snapshot does not expose live simulation pages, invalid slots or mutable refs.
+The page-local snapshot buckets and triple-buffer handoff are now implemented in Simulation.cs. The heading is retained to preserve existing links. Each buffer is a List<List<SpaceObjectOutput>>; each inner list corresponds to a page index and starts with capacity PAGE_SIZE (128). A value output contains Id, RelativePosition and Rotation, not live SpaceObject references.
 
-Illustrative internal structure: List<List<SpaceObjectSnapshot>> (an array of lists is equally suitable). Each inner list can be preallocated to PAGE_SIZE (128); its Count is the actual number of valid entries. Prepare or resize the outer collection and its buckets on the owner thread before parallel work. Reuse capacity across ticks. Empty or missing pages contribute empty buckets; clear stale counts even when a page is skipped. Trim/reclaim unused buckets only when the buffer is exclusively owned.
+### Implemented triple buffering
 
-During Parallel.For, each page iteration exclusively writes its corresponding bucket, irrespective of which ThreadPool worker executes it. Workers may process multiple pages, and the calling thread may participate. No per-object lock, shared append counter, dedicated thread per page or concatenation is needed. Copy after that object's final state for the tick is available; when physics uses multiple dependent phases, export only after the last relevant phase.
+| Role | Ownership |
+| --- | --- |
+| Next | Simulation owner and workers; exclusively writable |
+| Current | Completed output awaiting retrieval |
+| Requested | Godot reader; must be treated as read-only |
 
+Only Next is grown before the parallel output pass; each worker writes its own bucket. Buffers retain their high-water capacity and empty buckets. After workers join, the owner swaps Next and Current under spaceObjectOutputsLock and sets newOutputAvailable. It clears the new Next outside the lock. RequestSpaceObjectOutput returns null if no new publication exists; otherwise it swaps Current and Requested under the same lock, clears the old Requested (now Current), resets the flag and returns the new Requested. The current clearing inside the reader lock is redundant but intentional in the reviewed implementation.
 
-### Visual overview
-
-```mermaid
-flowchart TB
-    subgraph Storage["Orbitum — internal page storage"]
-        direction LR
-        subgraph P0["Page 0"]
-            direction LR
-            A0["0"] ~~~ A1["1"] ~~~ A2["2"] ~~~ A3["3"] ~~~ A4["4"] ~~~ A5["5"]
-        end
-        subgraph P1["Page 1"]
-            direction LR
-            B0["6"] ~~~ B1["7"] ~~~ B2["8"] ~~~ B3["9"] ~~~ B4["10"] ~~~ B5["11"]
-        end
-        subgraph P2["Page 2"]
-            direction LR
-            C0["12"] ~~~ C1["13"] ~~~ C2["14"] ~~~ C3["15"] ~~~ C4["16"] ~~~ C5["17"]
-        end
-    end
-
-    P0 --> W0["Update + copy valid objects"]
-    P1 --> W1["Update + copy valid objects"]
-    P2 --> W2["Update + copy valid objects"]
-
-    subgraph Snapshot["SimulationSnapshot — collection of page-local lists"]
-        direction LR
-        subgraph S0["Bucket 0"]
-            direction LR
-            D0["0"] ~~~ D2["2"] ~~~ D3["3"] ~~~ D5["5"]
-        end
-        subgraph S1["Bucket 1"]
-            direction LR
-            E0["6"] ~~~ E3["9"] ~~~ E5["11"]
-        end
-        subgraph S2["Bucket 2"]
-            direction LR
-            F1["13"] ~~~ F3["15"]
-        end
-    end
-
-    W0 --> S0
-    W1 --> S1
-    W2 --> S2
-    S0 --> J["All Parallel.For iterations completed"]
-    S1 --> J
-    S2 --> J
-    J --> G["Godot main thread — read-only snapshot + tick/time"]
-
-    classDef valid fill:#237a57,stroke:#52b788,color:#fff
-    classDef invalid fill:#4b5563,stroke:#9ca3af,color:#fff,stroke-dasharray: 4 3
-    classDef work fill:#234b78,stroke:#76a9df,color:#fff
-    class A0,A2,A3,A5,B0,B3,B5,C1,C3,D0,D2,D3,D5,E0,E3,E5,F1,F3 valid
-    class A1,A4,B1,B2,B4,C0,C2,C4,C5 invalid
-    class W0,W1,W2,J,G work
-```
-
-Green cells represent valid objects; dashed grey cells represent invalid slots. Slot numbers are illustrative labels, not stable object IDs; each example page shows six slots instead of the actual 128. The three page jobs are scheduled by Parallel.For, not bound to dedicated threads. Only nine valid objects are copied into the three compact buckets. The collection is published as a whole after all jobs complete, without concatenation. Godot reads a leased or immutable snapshot, never the live page storage.
-
-~~~csharp
-// Illustrative planned code; writeBuckets belongs exclusively to this tick.
-Parallel.For(0, spaceObjects.Count, pageIndex =>
-{
-    var bucket = writeBuckets[pageIndex];
-    bucket.Clear();
-    var page = spaceObjects[pageIndex];
-    if (page is null || page.slotsTaken == 0)
-        return;
-
-    for (int i = 0; i < PAGE_SIZE; i++)
-    {
-        ref SpaceObject obj = ref page.Array[i];
-        if (!obj.isValid)
-            continue;
-        UpdateObject(ref obj, deltaTime);
-        bucket.Add(CreateSnapshot(in obj));
-    }
-});
-// All workers have joined; publish the entire bucket collection with its tick.
+~~~mermaid
+flowchart LR
+    W["Next: exclusive writing"] -->|"publish / locked swap"| P["Current: latest complete output"]
+    P -->|"request / locked swap"| R["Requested: reader owns"]
+    R -->|"old reader buffer returned"| P
+    P -->|"old published buffer returned"| W
 ~~~
 
-Godot traverses the read-only outer collection and each inner bucket, consuming only valid object snapshots. It matches objects by stable ID, never by bucket position. There is no flattening pass, index bucket, full page copy or validity check on the consumer side. Publish the entire completed collection with tick/time metadata using synchronized ownership transfer. Expose read-only views or leases rather than mutable List instances. The writer must not clear, resize or reuse a collection or any of its inner buckets while a reader holds it, including the previous snapshot retained for interpolation. Reuse complete buffer sets only after release; exact pool size and exhaustion policy remain open. Do not publish partially filled buckets on worker failure.
+There is no flattening, per-object lock, ConcurrentBag or output-array copy at handoff. Capacity growth happens only when an exclusively writable buffer needs more page buckets. At stable capacity the bucket lists are reused; this does not prove that the entire tick is allocation-free. Publication swap is constant work; clearing lists costs at least a pass over retained buckets, and the current request also clears buckets inside its lock.
 
-With p directory entries, a nonempty pages, B slots per page and k valid objects, fused construction adds O(k) value writes and O(p) bucket bookkeeping to the existing O(p + a * B) scan. Consumer traversal is O(p + k) if empty buckets are retained; a compact outer view could reduce empty-bucket overhead later. Publication can be O(1) by transferring a prepared collection reference, excluding synchronization. Reserved capacity can exceed k (up to B per retained bucket); no steady-state list growth is required once capacity is sufficient. Parallel.For reuses .NET ThreadPool scheduling, but scheduling overhead remains and parallel execution is not guaranteed to beat sequential work. Benchmark both paths and snapshot memory/latency before optimizing.
+### Reader contract and limitations
 
-Tests: sparse and empty pages, cleanup and page recreation, exactly one snapshot entry per valid ID, no stale entries after deletion, sequential/parallel equivalence, publication after all workers finish, and slow-reader/interpolation buffer lifetime.
+Exactly one reader may retain one requested buffer until its next successful request. A null result does not revoke the previous buffer. The reader must finish using its earlier lists before a successful request and must never mutate them. The API returns mutable lists and relies on this contract; independent concurrent readers or retaining two snapshots for interpolation are not supported. Intermediate unrequested publications can be overwritten. The buffers contain no tick/time metadata yet; add it before timestamp-based interpolation. Do not use the snapshot channel for reliable lifecycle events.
+
+Godot currently requests and prints outputs on Space rather than updating scene nodes. It may read an earlier completed tick because requests are asynchronous. Relative positions are calculated with a zero origin, not a moving observer. Actual rendering, interpolation, read-only API/leases if required, buffer trimming and stress tests remain open.
+
+### First movement milestone — 2026-12-03
+
+Owner-reported runtime log shows two spawned objects advancing through 36 observed completed states (tick counter reached 37). At tick 36, with dt = 1/60 s and zero acceleration, object 1 moves from (0,0,0) at velocity (1,1,0) to (0.6,0.6,0); object 2 moves from (10,9,8) at velocity (0,0,1) to approximately (10,9,8.6). These match the reported float outputs. The initial null output is consistent with the asynchronous handoff; interleaved logs are expected. The submitted log contains zero quaternions, while the currently pushed SpaceEngine.cs initializes both test objects with Quaternion.Identity; the updated rotation was not independently run.
+
+This is the first end-to-end command-to-motion-to-Godot-output milestone, not proof of gravity, acceleration tests, rendering, multi-page scalability, thread-safety under stress or benchmark performance.
+
+Validate sparse pages, page growth/reuse, snapshot lifetime, skipped publications, slow readers and sequential/parallel equivalence. With p retained bucket slots and k valid objects, consumer traversal is O(p + k). Benchmark tick latency, GC and lock hold time.
 
 ## Planned: gravity, coordinates and integration
 
@@ -417,7 +294,7 @@ Orbitum should provide physical snapshots and IDs; Godot owns local gameplay, co
 - A returned ref can refer to a recycled slot or keep a released page alive. Persist IDs instead, and validate identity when re-resolving. A generational handle system is not implemented.
 - Negative indices are explicitly outside the current internal contract; guarding them is an optional hardening step.
 - The public validity flag and page counters rely on caller discipline. Protect lifecycle invariants and avoid duplicate recycling. The private explicit-ID overload would need validation and counter reconciliation if exposed for loading/replication.
-- Vector3df.Zero currently returns Vector3d, not Vector3df. These observations are not code changes.
+- Verify vector arithmetic, quaternion initialization and numerical input validation. These observations are not code changes.
 - Test empty and missing lookups, allocation across 128/129 boundaries, recycling the smallest free index, page release/recreation, unchanged surviving indices, duplicate removal, and stale-reference behavior.
 - Test delayed release and rapid occupancy oscillation; then compare sequential/parallel results and verify consistent gravity and external snapshots.
 - Measure dense/sparse scans, allocator churn, GC, tick latency and scaling. No performance result is claimed yet.
