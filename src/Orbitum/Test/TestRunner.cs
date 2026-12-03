@@ -29,6 +29,11 @@ public class TestRunner() {
     private const string RESET_BOLD = "\u001b[22m";
     private const string RESET_COLOR_BOLD = "\u001b[22;39m";
 
+    private static readonly AsyncLocal<ILogger?> currentLogger = new();
+
+    public static ILogger Logger => currentLogger.Value
+        ?? throw new InvalidOperationException("The test logger is only available while a test is running.");
+
     public static void RunTests(ILogger logger)
     {
         Assembly assembly = typeof(OrbitumTestAttribute).Assembly;
@@ -73,6 +78,8 @@ public class TestRunner() {
 
             Task task = Task.Run(() =>
             {
+                ILogger? previousLogger = currentLogger.Value;
+                currentLogger.Value = logger;
                 sw.Start();
 
                 try
@@ -85,6 +92,7 @@ public class TestRunner() {
                 finally
                 {
                     sw.Stop();
+                    currentLogger.Value = previousLogger;
                 }
             });
 

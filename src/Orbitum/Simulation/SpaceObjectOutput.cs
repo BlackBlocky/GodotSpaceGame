@@ -9,6 +9,6 @@ public struct SpaceObjectOutput(ulong id, Vector3df relPos, Quaternion rot) {
     public Quaternion Rotation = rot;
 
     public readonly override string ToString() {
-        return $"{{id:{Id}, relPos:{RelativePosition}, rot:{rot}}}";
+        return $"{{id:{Id}, relPos:{RelativePosition}, rot:{Rotation}}}";
     }
 }
