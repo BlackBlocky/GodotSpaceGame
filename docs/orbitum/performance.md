@@ -1,6 +1,6 @@
 # Orbitum — performance history
 
-> Maintained benchmark log. Initial entry documented by ChatGPT (OpenAI) from the owner's reported run on 2026-12-03 and the reviewed benchmark source. Results are not independently reproduced.
+> Maintained benchmark log. Initial entry documented by ChatGPT (OpenAI) from the owner's reported runs on 2026-12-03 and the reviewed benchmark source. The December 4 review ran the current suite in a standalone .NET 8 harness. The historical benchmark environments and results remain owner-reported.
 
 ## Baseline and comparison
 
@@ -40,6 +40,8 @@ The last two durations include test setup and validation and are not tick durati
 
 Source: [Simulation.cs — TestLargePopulationPerformance](../../src/Orbitum/Simulation/Simulation.cs). Reviewed source blob: `0816b9434f2a9a6c1463b176d10ed00c56b12648`.
 
+The 2026-12-04 main snapshot still uses 100,000 objects, 50 warmup ticks, 100 measured ticks and 128-slot pages in this test. The million-object and alternate page-size runs below record historical experiments. Automatic Godot scheduling and ship controls do not enter this benchmark because it invokes `Simulation.DoTick()` directly.
+
 - 100,000 valid objects, 128 slots per page (782 pages), deterministic positions, velocities, accelerations, masses and rotations.
 - Fixed simulated step: 0.1 s. This differs from the current Core configuration of 60 TPS; the benchmark directly invokes DoTick.
 - No-op simulation logger; 50 warmup ticks with a snapshot request after each tick, allowing all three buffers to grow.
@@ -48,6 +50,10 @@ Source: [Simulation.cs — TestLargePopulationPerformance](../../src/Orbitum/Sim
 - Excludes population creation, external acceleration assignment, command dispatch, snapshot retrieval/validation, rendering, networking, gravity and Kepler propagation.
 - Correctness is tested separately for all 100,000 objects, including IDs, state and unique output records. The benchmark checks output count after each tick.
 - B01 environment: owner-reported run; exact CPU, RAM, OS version, build configuration, power profile and tested commit were not recorded. Do not assume hardware from unrelated project context.
+
+### December 4 review run
+
+The standalone .NET 8 harness built the Orbitum sources at `9c32f32d25cd30b68299d1cd49553f7e6200f580` and passed all 20 tests. Its single 100,000-object measurement was 2.426 ms/tick. This value records the verification run. Comparing it with B01 would require matching the build and runtime environment, and neither run measures Godot integration costs. See the [review checkpoint](../ai-documentation-workflow.md#review-checkpoint).
 
 ## Scaling and page-size experiments — 2026-12-03
 

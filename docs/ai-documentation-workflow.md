@@ -4,12 +4,14 @@ This is the maintainer runbook for ChatGPT, Codex and other coding agents. It is
 
 ## Review checkpoint
 
-- Last fully reviewed source commit: `7c3710a4a15ba081b2c98ac6101e66eb58689563`
-- Review scope: Orbitum source, Godot integration, project configuration and all project documentation.
-- Review date: 2026-11-24.
-- Verification: source inspection only; no build, tests or benchmarks executed.
+- Last fully reviewed source commit: `9c32f32d25cd30b68299d1cd49553f7e6200f580` (main).
+- Review scope: all Orbitum source and tests, C#/GDScript Godot integration, scenes and project configuration, and the documentation tree plus README overview.
+- Review date: 2026-12-04.
+- Verification: standalone .NET 8 compilation and Orbitum test runner in a temporary copy, with 20/20 passing and three existing nullable warnings in `TestRunner.cs`. The full Godot project build stopped during SDK resolution because access to the user NuGet configuration was denied. Scene rendering, interactive input and shutdown were inspected in source. The historical benchmark environments were not reproduced.
 
-The checkpoint identifies the exact repository snapshot inspected, not a promise that later commits were reviewed. The initial checkpoint includes the documentation update and comment-only cleanup TODO.
+The checkpoint identifies the exact repository snapshot inspected. See the [open integration findings](architecture.md#open-integration-findings).
+
+Previous full review (2026-11-24): `7c3710a4a15ba081b2c98ac6101e66eb58689563`. It covered Orbitum source, Godot integration, project configuration and project documentation by source inspection.
 
 Physics design update (2026-11-24): partial review at source head e3c752d092e0be28db0212ab180b016a63c5e404; inspected relevant Orbitum storage, architecture and roadmap, and the comparison against the prior checkpoint (only documentation workflow additions). Global full-review checkpoint retained; no build or tests performed.
 
@@ -43,10 +45,12 @@ Snapshot bucket design update (2026-11-25): partial review at source head 2f4af1
 | [architecture.md](architecture.md) | Overall Godot/Orbitum boundaries and integration |
 | [orbitum/architecture.md](orbitum/architecture.md) | Detailed simulation implementation, data structures, invariants, complexity, design and validation |
 | [orbitum/physics.md](orbitum/physics.md) | Planned hybrid physics, Kepler propagation, Velocity Verlet, mode transitions, validation |
+| [orbitum/performance.md](orbitum/performance.md) | Measured performance history, test protocol and future benchmark workloads |
 | [networking.md](networking.md) | Multiplayer design, authority, replication and transport |
 | [roadmap.md](roadmap.md) | Milestones and source-level implementation status |
+| [milestones.md](milestones.md) | Chronological development record and historical screenshot in `docs/images/` |
 
-Key source paths: `src/Orbitum/`, `src/SpaceEngine.cs`, project configuration and scenes. Expand this map when the project structure changes.
+Key source paths include `src/Orbitum/`, `src/SpaceEngine.cs`, `src/OrbitumNode.gd`, `src/tiny_ship.gd`, `project.godot` and `scenes/`. Expand this map when the project structure changes.
 
 ## Quality rules
 

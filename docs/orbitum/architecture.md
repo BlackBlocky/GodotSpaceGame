@@ -1,10 +1,10 @@
 # Orbitum — implementation and simulation architecture
 
-> Reviewed 2026-12-03. Written by ChatGPT (OpenAI) from the owner's design decisions, source on main and owner-reported runtime output. The first movement and Godot output milestone is reached; gravity, orbital propagation, automatic scheduling and gameplay remain planned. The owner subsequently reported 20/20 passing tests and the first 100,000-object benchmark; no independent reproduction was performed.
+> Reviewed 2026-12-04. Written by ChatGPT (OpenAI) from the owner's design decisions, source on main and owner-reported runtime output. Source includes automatic tick requests, Godot transform sync and ship input. Gravity, orbital propagation and the local vertical slice remain planned. See the [review checkpoint](../ai-documentation-workflow.md#review-checkpoint).
 
 ## Purpose and boundaries
 
-Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. Godot's SpaceEngine starts Core.CoreSimulationLoop on a dedicated Thread in _Ready. A non-repeated Space key event requests a tick via SemaphoreSlim; Core waits with cancellation and calls Simulation.DoTick at a fixed 60 TPS configuration. Core drains pending commands before DoTick under simulationLock. DoTick integrates motion and publishes page-local output buckets. Godot requests a tick and tries to consume the latest available output on Space; there is no automatic physics clock or rendered movement yet.
+Orbitum is intended as a reusable C# large-world simulation engine. Its current source is located in `src/Orbitum` within the Godot C# project, without direct Godot API dependencies. A separate library/project is a future packaging option. Core waits for host requests and steps the simulation at a fixed dt of 1/60 s. The [Godot bridge](../architecture.md#godot-bridge) supplies those requests from a frame-time accumulator and consumes the latest completed output through a physics callback.
 
 Orbitum owns physical state and object IDs, not the gameplay meaning of an object. Godot can associate ID 112 with a station module, inventory, health, oxygen, player interactions and rendering. These semantics do not belong in the simulation core.
 
@@ -26,7 +26,7 @@ Orbitum owns physical state and object IDs, not the gameplay meaning of an objec
 
 [TestRunner.cs](../../src/Orbitum/Test/TestRunner.cs) discovers static parameterless methods marked with OrbitumTestAttribute via reflection and invokes an Action delegate inside a Task. The attribute configures a display name, additional repetitions and a timeout. The runner reports elapsed and average durations in adaptive units and logs exceptions through ILogger. AsyncLocal exposes the current test logger to benchmark methods. [Assert.cs](../../src/Orbitum/Test/Assert.cs) supplies boolean, generic equality and approximate scalar/vector comparisons. WaitAsync limits waiting but does not terminate a timed-out test; hard cancellation and safe timing on timeout remain open.
 
-The 2026-12-03 owner-reported run passed all 20 tests: nine SpaceObject tests and eleven Simulation tests (including the performance measurement). Tests live in the relevant classes and can exercise private storage/cleanup implementation details. Simulation coverage includes lifecycle, index reuse, sparse and released pages, empty ticks, tick counts, snapshot lifetime and growth, removal/recycling, deterministic analytic motion and unique outputs for 1,000 and 100,000 objects. The snapshot tests use sequential tick/request calls, not simultaneous producer and consumer threads. See [performance history](performance.md) for the 1.241 ms/tick baseline and measurement scope.
+Both the 2026-12-03 owner-reported run and the 2026-12-04 standalone .NET 8 run passed all 20 tests (nine SpaceObject tests and eleven Simulation tests, including the performance measurement). Tests live in the relevant classes and can exercise private storage/cleanup implementation details. Simulation coverage includes lifecycle, index reuse, sparse and released pages, empty ticks, tick counts, snapshot lifetime and growth, removal/recycling, deterministic analytic motion and unique outputs for 1,000 and 100,000 objects. The snapshot tests use sequential tick/request calls. Concurrent snapshot consumers, the command manager and the Godot bridge still lack dedicated tests. See [performance history](performance.md) for measurement scope.
 
 ## Implemented: physical data
 
@@ -111,7 +111,7 @@ Lower global indices are preferentially reused, encouraging occupancy of earlier
 
 ### Complexity
 
-Let r be the number of recycled indices, p the directory length, B the page capacity (128), and a the number of nonempty pages for a future tick.
+Let r be the number of recycled indices, p the directory length, B the page capacity (128), and a the number of nonempty pages scanned per tick.
 
 | Operation | Cost |
 | --- | --- |
@@ -131,9 +131,11 @@ Occasional heap, dictionary or list resizing copies internal storage. The global
 
 Cleanup releases pages with zero occupancy and removes trailing null directory entries without shifting live pages. Smallest-free-index allocation preserves the append invariant after trimming. CLEANUP_INTERVALL_SECONDS is 32, but Cleanup is not called by DoTick yet. No continuous-empty grace timer is implemented. Schedule cleanup between worker phases; a periodic scan can release a page that only just became empty. Consider hysteresis only if allocation churn warrants it.
 
-## Planned: tagged simulation commands and command buffer
+<a name="planned-tagged-simulation-commands-and-command-buffer"></a>
 
-The basic tagged command manager is now implemented in [CommandManager.cs](../../src/Orbitum/Core/CommandManager.cs). The heading is retained for existing documentation links; the bounded per-tick handoff described below remains planned.
+## Tagged simulation commands and command buffer
+
+The basic tagged command manager is implemented in [CommandManager.cs](../../src/Orbitum/Core/CommandManager.cs). Bounded per-tick handoff remains planned.
 
 ### Implemented command manager
 
@@ -145,27 +147,33 @@ The private readonly SimulationCommand struct contains Type, ObjectId, Vector an
 | AccelerateRelative | Warning-only stub; no public helper yet |
 | Teleport | Replaces position, preserves velocity |
 | SetVelocity | Replaces velocity |
-| SpawnObject | Uses typed payload index; allocates a stable ID; job-ID-to-object-ID result is still TODO |
+| SpawnObject | Uses a typed payload index, allocates a stable ID and adds a job ID/object ID pair to the concurrent completion bag |
 | RemoveObject | Removes by stable ID |
 | SetOrbit | Warning-only stub |
 
 Existing-target movement commands validate ID lookup and slot validity. Payload indices are logical indices into the matching typed list, not addresses; the tag identifies which list to use. Spawn payloads contain job ID, position, velocity, quaternion and mass. General nonfinite-input validation, explicit payload bounds checks and structured command results remain open.
 
+The success path uses a `ConcurrentBag<(ulong, ulong)>` for completion. Godot matches results by job ID, since the bag offers no FIFO guarantee. Failure results and orphan cleanup remain open.
+
 ### Public API and tick semantics
 
-Core currently drains pending commands under simulationLock immediately before each DoTick. ProcessCommandsOnly also permits synchronous command dispatch under the same lock without integrating a tick. The semaphore counts tick requests independently of the pending command list: commands are not bound to particular queued requests yet. Accelerations are additive, remain constant for both endpoint evaluations in the current integrator, and reset after calculation. No new acceleration command means no external acceleration for the next step.
+Core drains pending commands under `simulationLock` immediately before each `DoTick`. `ProcessCommandsOnly` also permits synchronous command dispatch from the caller thread under the same lock without integrating a tick. The semaphore counts tick requests independently of the pending command list. If the producer outruns command processing, one step can receive multiple input samples and a later step can receive none. Processed accelerations add together, stay constant for both endpoint evaluations and reset during calculation.
 
 Future AccelerateRelative transforms local acceleration by a normalized orientation into world coordinates at the command boundary. For ordinary objects, disturbances activate Dynamic Mode when hybrid transitions are implemented. Celestial bodies remain permanently Keplerian; reject incompatible motion commands rather than activate Dynamic. Explicit validated trajectory edits are separate. These celestial restrictions are design rules, not yet implemented.
 
 ### Remaining work
 
-Bind commands to accepted fixed-step requests using bounded ownership transfer and backpressure; validate numeric inputs and return spawn job results. Add relative acceleration, orbital payloads and tests for invalid/removed targets, ordering, slot reuse, acceleration reset and concurrent submission. Keep commands and payloads paired through swaps. Never retain a payload index beyond its batch or write to the invalidObject dummy.
+Bind commands to accepted fixed-step requests using bounded ownership transfer and backpressure. Validate numeric inputs and add structured failure results. Add relative acceleration, orbital payloads and tests for invalid/removed targets, ordering, slot reuse and concurrent submission. Keep commands and payloads paired through swaps. Never retain a payload index beyond its batch or write to the invalidObject dummy.
 
 Commands are a future foundation for replay and network inputs. Serialize explicit fields rather than raw memory or pointers; tick IDs, stable ordering, initial state and authoritative validation remain necessary. Command order alone does not guarantee bitwise cross-platform determinism.
 
-## Planned: externally clocked simulation thread
+<a name="planned-externally-clocked-simulation-thread"></a>
 
-The owner has selected a dedicated Orbitum simulation thread from the initial movement implementation, externally triggered by the host rather than by an internal wall-clock loop. Godot initially requests fixed steps from its physics callback; a headless host, test harness or independent scheduler can later supply requests through the same boundary. Orbitum has no dependency on Godot or its render loop. The dedicated thread is the sole owner of mutable simulation state while running; page workers are delegated independent calculation work and joined before publication.
+## Externally clocked simulation thread
+
+The host drives a dedicated Orbitum thread. `SpaceEngine._EnterTree()` starts the worker, which blocks on `SemaphoreSlim(0)` with cancellation. The scheduler uses a `_Process` accumulator and can issue multiple fixed 1/60 s requests in one Godot frame. It invokes registered nodes' `_orbitum_update(dt)` callbacks before each request. `_PhysicsProcess` reads completed output independently.
+
+Core serializes command processing and ticks with `simulationLock`. Page workers join before publication. Godot cancels and joins the worker on tree exit. The semaphore has no practical backlog bound, the accumulator has no catch-up cap, and cancellation offers no explicit policy for already queued requests. The following diagram shows the proposed bounded handoff. A headless host, test harness or independent scheduler could use the same host boundary.
 
 ~~~mermaid
 sequenceDiagram
@@ -184,12 +192,10 @@ sequenceDiagram
 ### Time and scheduling
 
 - Configure a positive fixed rate for a run, with dt = 1 / TPS. Twenty TPS (50 ms) and sixty TPS (approximately 16.67 ms) are initial benchmark candidates, not measured targets or a fixed product requirement. Also compare 30 and 120 TPS if useful. The simulation tick counter advances only when a complete step succeeds; derive simulation time from the initial epoch and completed step count. Never advance the authoritative time merely because a request arrived.
-- Godot initially acts as the external clock in _PhysicsProcess, not _Process. If host and Orbitum rates match, submit one request per physics callback; otherwise maintain a fixed-step accumulator on the host. For example, 60 host physics callbacks per second can drive a 20 TPS Orbitum by requesting one step per three callbacks. Godot's local physics rate and Orbitum's rate need not match.
+- If a future host clock uses physics callbacks, matching rates permit one request per callback. Different rates can use an accumulator. For example, 60 host physics callbacks per second can drive 20 TPS by requesting one step per three callbacks.
 - The host requests work without waiting for its completion on the render/main thread. A dedicated worker waits on a blocking synchronization primitive (e.g. SemaphoreSlim with cancellation) or a bounded blocking queue, never busy-polls. Every accepted request represents exactly one fixed step, even if its command batch is empty. Do not require a gameplay command to advance time.
 - Fixed simulation time is distinct from monotonic wall-clock scheduling and render time. A host callback or rendering stall can delay request production; an external clock cannot guarantee real-time progression if its producer stalls. Godot may issue catch-up requests within its own physics-step limits. A future independent monotonic scheduler can drive the same worker when tighter wall-clock independence is needed.
 - Do not automatically increase dt, reduce the integration rate based on load, or stretch a step to match frame duration. Variable dt can undermine Verlet accuracy and long-term stability. Reduce nonessential queries/publication/render work, use lazy Kepler propagation, and profile before increasing load. A deliberate change of fixed rate at a controlled session boundary is a separate configuration decision.
-
-The current prototype already uses SemaphoreSlim(0), CancellationTokenSource and a dedicated Thread with manual Space-key requests. Its semaphore is unbounded; the implemented pending command lists are drained independently of individual tick requests. The host does not yet retain/join the thread or call Stop on exit. The following describes the target extension.
 
 ### Request handoff and backpressure
 
@@ -205,7 +211,7 @@ Use reusable buffers with exclusive ownership transfer. With at most one in-flig
 
 The current triple-buffer publication exposes IDs, relative positions and rotations after all page workers join; timestamp and velocity metadata are not included. The target is to publish completed, timestamped snapshots (tick number, simulation time, stable IDs, positions, velocities and orientations as required). The host reads immutable snapshots or leased read-only buffers, never live mutable SpaceObject refs. An atomic reference swap with immutable data is a simple starting point; pooled/double/triple buffers require reader lifetime management so a writer never overwrites a buffer still being read. Do not assume a two-buffer swap alone makes concurrent reading safe. Keep reliable lifecycle/command-result events separately from latest-state publication so dropping an intermediate render snapshot cannot lose events. Snapshot creation and copying costs must be measured; publish only the required data, not necessarily a second entire universe.
 
-Godot renders from the latest two suitable snapshots at a presentation time normally delayed by about one simulation step (50 ms at 20 TPS; about 16.67 ms at 60 TPS), potentially more if delivery jitter requires it. Match objects by stable ID and use the actual snapshot timestamps, not the number of rendered frames:
+The bridge currently applies the latest available transform through physics callbacks, with Godot's built-in physics interpolation enabled. For the planned Orbitum interpolation, render from the latest two suitable snapshots at a presentation time normally delayed by about one simulation step (50 ms at 20 TPS or about 16.67 ms at 60 TPS). Increase the delay if delivery jitter requires it. Match objects by stable ID and use the actual snapshot timestamps:
 
 ~~~text
 alpha = clamp((renderSimulationTime - tPrevious) / (tCurrent - tPrevious), 0, 1)
@@ -219,7 +225,7 @@ Godot scene-tree/node updates stay on the appropriate Godot thread. The Orbitum 
 
 ### Lifecycle and verification
 
-Start the worker explicitly after initialization; reject requests before startup and after shutdown begins. Stop accepting requests, wake a blocked worker via cancellation, finish or explicitly cancel queued work according to a documented shutdown policy, join the worker, then dispose synchronization primitives and buffers. No orphaned threads, busy waits or silent exceptions; report worker failures to the host and stop further mutation rather than publish a partial tick. Avoid joining the worker from itself. Synchronous stepping may remain a test/internal helper when the worker is not running; it must not compete with the owner thread.
+Startup, cancellation and joining are implemented in the Godot host. Attaching a worker lifecycle to request acceptance, defining what happens to queued work, reporting worker failures and disposing synchronization primitives and buffers remain planned. Synchronous stepping may remain a test/internal helper when the worker is idle.
 
 Test empty batches, ordered bursts, rejected submissions, buffer lifetime, same-object commands, one-shot versus held input, fixed dt despite variable render rate, catch-up/overload, shutdown while idle and while busy, worker failure, snapshot consistency and interpolation discontinuities. Measure request-to-start latency, tick execution time (including workers/publication), backlog depth, wall/simulation lag, CPU/GC and missed deadlines. For real-time operation at a configured rate, average work must fit within the step budget with enough headroom for jitter. A dedicated thread does not create extra CPU capacity.
 
@@ -240,15 +246,17 @@ flowchart TD
 
 The full Velocity Verlet formula is implemented with two acceleration evaluations at t and t + dt; gravity currently returns zero, so motion is constant-acceleration within a tick. All valid objects currently use the dynamic integrator; hybrid mode dispatch is not implemented.
 
-Parallel.For uses worker scheduling, not one dedicated thread per page. Benchmark sequential versus parallel paths, especially for small populations; 128 is a design choice, not a measured optimum. Do not mutate the page directory, ID map, slot allocator or object lifetimes while workers run. Public mutable ref APIs remain unsafe for unrestricted concurrent use.
+Parallel.For schedules work on shared workers. The [reported page-size comparison](performance.md#repeated-comparison-p02-64--128--256) supports retaining 128 slots for the tested dense workload. The sequential/parallel crossover and optimal size for sparse or gravitational workloads remain open. Keep the page directory, ID map, slot allocator and object lifetimes stable while workers run. Public mutable ref APIs remain unsafe for unrestricted concurrent use.
 
 ### Planned gravity extension
 
 Evaluate permanently Keplerian celestial sources in parent-before-child order at both endpoints before workers start; publish immutable source data and, if needed, a time-consistent spatial index. Ordinary objects have no gravitational feedback on sources. Therefore each worker can complete a full Verlet calculation independently without a global barrier between the two acceleration evaluations. The implemented CalcNext/Apply separation remains useful for consistent staged state and output. Cleanup scheduling, spatial queries and mode transitions are future work.
 
-## Planned: page-local rendering snapshot buckets
+<a name="planned-page-local-rendering-snapshot-buckets"></a>
 
-The page-local snapshot buckets and triple-buffer handoff are now implemented in Simulation.cs. The heading is retained to preserve existing links. Each buffer is a List<List<SpaceObjectOutput>>; each inner list corresponds to a page index and starts with capacity PAGE_SIZE (128). A value output contains Id, RelativePosition and Rotation, not live SpaceObject references.
+## Page-local rendering snapshot buckets
+
+The page-local snapshot buckets and triple-buffer handoff are implemented in Simulation.cs. Each buffer is a List<List<SpaceObjectOutput>>. Each inner list corresponds to a page index and starts with capacity PAGE_SIZE (128). Each record copies Id, RelativePosition and Rotation from the live object.
 
 ### Implemented triple buffering
 
@@ -274,11 +282,11 @@ There is no flattening, per-object lock, ConcurrentBag or output-array copy at h
 
 Exactly one reader may retain one requested buffer until its next successful request. A null result does not revoke the previous buffer. The reader must finish using its earlier lists before a successful request and must never mutate them. The API returns mutable lists and relies on this contract; independent concurrent readers or retaining two snapshots for interpolation are not supported. Intermediate unrequested publications can be overwritten. The buffers contain no tick/time metadata yet; add it before timestamp-based interpolation. Do not use the snapshot channel for reliable lifecycle events.
 
-Godot currently requests and prints outputs on Space rather than updating scene nodes. It may read an earlier completed tick because requests are asynchronous. Relative positions are calculated with a zero origin, not a moving observer. Actual rendering, interpolation, read-only API/leases if required, buffer trimming and stress tests remain open.
+Godot consumes output in `SpaceEngine._PhysicsProcess`. It may see an earlier completed tick because the producer runs asynchronously. It copies transforms before applying them in each node's physics callback. Relative positions are calculated with a zero origin. Timestamped Orbitum interpolation, read-only API/leases if required, buffer trimming and concurrent stress tests remain open.
 
 ### First movement milestone — 2026-12-03
 
-Owner-reported runtime log shows two spawned objects advancing through 36 observed completed states (tick counter reached 37). At tick 36, with dt = 1/60 s and zero acceleration, object 1 moves from (0,0,0) at velocity (1,1,0) to (0.6,0.6,0); object 2 moves from (10,9,8) at velocity (0,0,1) to approximately (10,9,8.6). These match the reported float outputs. The initial null output is consistent with the asynchronous handoff; interleaved logs are expected. The submitted log contains zero quaternions, while the currently pushed SpaceEngine.cs initializes both test objects with Quaternion.Identity; the updated rotation was not independently run.
+The owner's console log showed two spawned objects advancing through 36 observed completed states (tick counter reached 37). At tick 36, with dt = 1/60 s and zero acceleration, object 1 moves from (0,0,0) at velocity (1,1,0) to (0.6,0.6,0), and object 2 moves from (10,9,8) at velocity (0,0,1) to approximately (10,9,8.6). These match the reported float outputs. The initial null output and interleaved logs are consistent with asynchronous handoff. The log contains zero quaternions. The console milestone's committed setup used Quaternion.Identity for both objects, and that setup was subsequently replaced by the scene-node bridge.
 
 This is the first end-to-end command-to-motion-to-Godot-output milestone, not proof of gravity, acceleration tests, rendering, multi-page scalability, thread-safety under stress or benchmark performance.
 
@@ -303,4 +311,4 @@ Orbitum should provide physical snapshots and IDs; Godot owns local gameplay, co
 - Verify vector arithmetic, quaternion initialization and numerical input validation. These observations are not code changes.
 - Test empty and missing lookups, allocation across 128/129 boundaries, recycling the smallest free index, page release/recreation, unchanged surviving indices, duplicate removal, and stale-reference behavior.
 - Test delayed release and rapid occupancy oscillation; then compare sequential/parallel results and verify consistent gravity and external snapshots.
-- First dense Dynamic-only tick benchmark recorded: 100,000 objects, 1.241 ms/tick. See [performance history](performance.md). Sparse scans, allocator churn, GC, latency distributions and scaling remain to be measured.
+- The [performance history](performance.md) records dense Dynamic-only measurements for 100,000 and 1,000,000 objects and a page-size comparison. Sparse scans, allocator churn, GC, per-tick latency distributions and end-to-end host load remain to be measured.

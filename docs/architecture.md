@@ -1,14 +1,29 @@
 # Architecture — current foundation and target design
 
-> Documented by ChatGPT (OpenAI) from the owner's decisions and a source review on 2026-12-03. Implemented means present in source, not independently built or tested.
+> Documented by ChatGPT (OpenAI) from the owner's decisions and a source review on 2026-12-04. See the [review checkpoint](ai-documentation-workflow.md#review-checkpoint) for verification scope.
 
 ## Current state
 
-- **Orbitum (C#):** core initialization and custom logging interface; paged object storage, monotonic object IDs, indexed lookup, creation and removal. Tagged command dispatch, manually requested fixed-step movement, two-phase page-parallel integration, relative-coordinate conversion and triple-buffered output are implemented. Gravity and scheduled cleanup remain open.
-- **Godot:** `SpaceEngine` is a node that initializes `Orbitum.Core.Core` and adapts the logger to Godot. It starts the simulation thread in _Ready and requests ticks on non-repeated Space key presses and prints the latest available output. The owner-reported two-object movement test reached the first end-to-end milestone on 2026-12-03; rendering moving scene nodes is still open.
+- **Orbitum (C#):** paged object storage with monotonic IDs, tagged commands, fixed-step Velocity Verlet with zero gravity, and page-parallel integration with triple-buffered transform output. Scheduled cleanup, gravity and orbital propagation remain open.
+- **Godot:** the project registers the `SpaceEngine` C# autoload and launches `game_main.tscn`, which instantiates three drifting test cubes and `TinyShip`. The bridge schedules ticks automatically and feeds completed transforms to GDScript nodes. The ship polls the WASD and arrow-key actions and queues world-space acceleration in the XZ plane. The scene contains a directional light and has no `Camera3D`. See [project configuration](../project.godot), [main scene](../scenes/game_main.tscn) and [ship input](../src/tiny_ship.gd).
 - **Networking and persistence:** design only. No transport, state replication or save/load implementation is present in the reviewed source.
 
 Orbitum is currently source-separated under `src/Orbitum`, not a separately built library. Its source uses no Godot APIs. The intended dependency direction is Godot -> Orbitum, never the reverse.
+
+## Godot bridge
+
+1. `SpaceEngine._EnterTree()` starts the dedicated Orbitum thread. `OrbitumNode._ready()` initializes its transform from exported fields and registers a spawn job. Orbitum creates the object during command processing and returns its stable ID through a concurrent completion bag.
+2. The bridge accumulates frame delta in `_Process`. For each elapsed 1/60 s it calls `_orbitum_update(dt)` on registered nodes, then requests one simulation step. `TinyShip` waits for registration before issuing acceleration. Releasing input leaves the current velocity intact because acceleration resets each step.
+3. In `_PhysicsProcess`, at priority −100, the bridge drains completed spawn jobs, assigns `orbitum_id` and copies the latest available snapshot into each node's `next_position` and `next_rotation`. Each node applies those values in its own physics callback. Godot physics interpolation is enabled in the project and on these nodes. Orbitum snapshots still lack timestamps and interpolation history.
+4. On tree exit the bridge calls `Core.Stop()` and joins the simulation thread. Cancellation wakes an idle worker. An in-flight step can finish before the join returns, and queued requests have no explicit drain policy.
+
+See the [C# bridge](../src/SpaceEngine.cs), [GDScript node](../src/OrbitumNode.gd) and [Orbitum scheduling](orbitum/architecture.md#externally-clocked-simulation-thread).
+
+## Open integration findings
+
+- **Input during catch-up.** The semaphore counts tick requests independently of the pending command lists. When requests back up, one step can receive several input samples and a later step can receive none. [C# bridge](../src/SpaceEngine.cs) · [Core loop](../src/Orbitum/Core/Core.cs)
+- **Ship starting position.** The main scene places `TinyShip` away from the origin. `OrbitumNode._ready()` overwrites that position with the exported `initial_position`, which defaults to zero on this instance. [Main scene](../scenes/game_main.tscn) · [GDScript node](../src/OrbitumNode.gd)
+- **Node lifetime.** The bridge validates nodes when resolving spawn jobs. A node freed before its spawn completes can leave an orphaned simulation object. Registered nodes also need deregistration and validity checks on later callbacks. [C# bridge](../src/SpaceEngine.cs)
 
 ## Orbitum architecture
 
@@ -16,7 +31,7 @@ The implemented object pool uses 128-slot contiguous struct arrays, nullable pag
 
 ## Testing and measured baseline
 
-Orbitum includes a reflection-based test runner under `src/Orbitum/Test`, with delegate invocation, assertions, repetition, timeout reporting and timing. The owner reported 20/20 passing tests on 2026-12-03, covering object storage, snapshot ownership and gravitation-free movement. The initial benchmark measures 100,000 Dynamic objects at 1.241 ms per tick, including output construction and publication, but excluding command dispatch and rendering. See [performance history](orbitum/performance.md) for the protocol and future comparisons.
+Orbitum includes a reflection-based test runner under `src/Orbitum/Test`, with delegate invocation, assertions, repetition, timeout reporting and timing. All 20 tests passed in both the owner's December 3 run and the December 4 standalone .NET 8 run. Coverage includes object storage, snapshot ownership and gravitation-free movement. The historical 100,000-object baseline of 1.241 ms/tick includes output construction and publication and excludes command dispatch and rendering. See [performance history](orbitum/performance.md).
 
 ## Target ownership and integration
 
@@ -32,11 +47,11 @@ Orbitum simulation -> paged world state
 Godot presentation
 ```
 
-The implemented CommandManager uses reusable pending/processing lists, with ordered world-space acceleration, teleport, velocity, spawn and removal commands. Relative acceleration and SetOrbit remain stubs. Orbitum processes commands before page-parallel physics and publishes outputs. See [Orbitum command architecture](orbitum/architecture.md#planned-tagged-simulation-commands-and-command-buffer).
+The implemented CommandManager uses reusable pending/processing lists, with ordered world-space acceleration, teleport, velocity, spawn and removal commands. The Godot bridge exposes spawn registration and world-space acceleration. Relative acceleration and SetOrbit remain stubs. Orbitum processes commands before page-parallel physics and publishes outputs. See [Orbitum command architecture](orbitum/architecture.md#tagged-simulation-commands-and-command-buffer).
 
-The chosen scheduling model is a dedicated Orbitum owner thread that waits for external fixed-step requests (initially Godot's physics callback). The current prototype uses manual Space-key requests and an unbounded semaphore with separately queued commands. A bounded request/batch handoff, automatic clock and timestamped interpolation remain target features. A headless host or independent clock can replace Godot as the requester. See [thread scheduling and snapshots](orbitum/architecture.md#planned-externally-clocked-simulation-thread) for ownership, backpressure and overload policy.
+The scheduling model uses a dedicated Orbitum thread that waits for external fixed-step requests. A bounded request/batch handoff, overload policy and timestamped interpolation remain target features. A headless host or independent clock could supply requests through the same interface. See [thread scheduling and snapshots](orbitum/architecture.md#externally-clocked-simulation-thread).
 
-Rendering outputs now use [page-local reusable buckets](orbitum/architecture.md#planned-page-local-rendering-snapshot-buckets): compact value copies of valid objects only, published as a whole after all workers join, without flattening or exposing live pages.
+Rendering outputs use [page-local reusable buckets](orbitum/architecture.md#page-local-rendering-snapshot-buckets). Each bucket holds compact value copies of valid objects. The owner publishes all buckets together after the workers join.
 
 Define one authority per physical state; avoid double integration when local physics feeds impulses back into the simulation. Multiplayer should eventually preserve this boundary: Orbitum replicates physical state, Godot replicates gameplay state, with shared object IDs. Start with a single authoritative host; see [networking](networking.md).
 
@@ -49,7 +64,7 @@ Expose nearby/far queries. The planned hybrid physics model uses Dynamic Mode (f
 ## Next work
 
 1. Schedule the existing cleanup method and extend the passing lifecycle/storage tests with concurrent reader and allocation stress tests.
-2. Extend the implemented command and thread prototypes with bounded request handoff, automatic scheduling, clean shutdown and interpolated Godot visualization.
+2. Add bounded tick/command handoff, node lifecycle handling, shutdown policy and timestamped Orbitum interpolation to the working bridge.
 3. Extend the implemented page-parallel Velocity Verlet and relative output with gravity, Keplerian propagation, rotation, moving origin and local physics bridge; build a playable local scenario incrementally.
 4. Save/load and multiplayer prototype, followed by profiling-led improvements.
 
