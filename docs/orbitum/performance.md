@@ -120,14 +120,17 @@ xychart-beta
 ```
 
 ```mermaid
+%%{init: {"themeVariables": {"xyChart": {"plotColorPalette": "#2563eb, #16a34a, #dc2626"}}}}%%
 xychart-beta
-    title "P02: run means (series order: 64, 128, 256)"
+    title "P02: run means by page size"
     x-axis ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
     y-axis "Milliseconds per tick" 13.5 --> 15
     line [14.299, 14.199, 14.067, 14.471, 14.461, 14.303, 14.077, 14.290, 14.150, 14.310, 14.472]
     line [13.910, 14.105, 13.850, 13.985, 14.084, 13.966, 14.317, 14.103, 14.299, 14.082, 14.113]
     line [14.402, 14.384, 14.658, 14.180, 14.262, 14.574, 14.100, 14.336, 14.069, 14.244, 13.985]
 ```
+
+**Legend:** 🔵 Blue — 64 slots/page · 🟢 Green — 128 slots/page · 🔴 Red — 256 slots/page.
 
 Each observation is itself a mean of 100 ticks. Min/max and sample standard deviation describe variation between run means, not individual-tick latency or p95. The theoretical TPS is calculated from the overall mean duration. Run order was grouped by size, so thermal, clock and background-load effects are possible.
 
