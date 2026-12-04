@@ -1,6 +1,8 @@
 class_name OrbitumNode
 extends Node3D
 
+# important: every subclass needs to call _ready(), _physics_process(), _orbitum_update()
+
 @export var mass: float = 100.0
 
 @export var initial_position: Vector3 = Vector3.ZERO
@@ -11,7 +13,7 @@ extends Node3D
 #@onready var next_velocity: Vector3 = Vector3(initial_velocity)
 @onready var next_rotation: Quaternion = Quaternion(initial_rotation)
 
-var object_id: int = -1 # !!value will be replaced by orbitum.
+var orbitum_id: int = -1 # !!value will be replaced by orbitum.
 
 static var create_job_id_counter: int = 0
 var createJobId: int = -1
@@ -34,9 +36,6 @@ func _physics_process(delta: float) -> void:
 	self.position = next_position
 	self.quaternion = next_rotation
 
+# Intended for parsing commands to orbitum
 func _orbitum_update(delta: float) -> void:
-	pass
-
-# Called every frame. 'delta' is the elapsed time since the previous frame.
-func _process(delta: float) -> void:
 	pass

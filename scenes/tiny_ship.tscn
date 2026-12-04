@@ -1,0 +1,27 @@
+[gd_scene format=3 uid="uid://c0txcbiaeuhik"]
+
+[ext_resource type="Script" uid="uid://dbolkli2fo70i" path="res://src/tiny_ship.gd" id="1_rd3e4"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sc64s"]
+albedo_color = Color(0.50140655, 0.5014065, 0.5014065, 1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_37hvr"]
+albedo_color = Color(8.1822276e-07, 0.5483341, 0.5485739, 1)
+
+[node name="TinyShip" type="Node3D" unique_id=1683015807]
+script = ExtResource("1_rd3e4")
+metadata/_custom_type_script = "uid://dbi0r7ss4a62m"
+
+[node name="CSGCylinder3D" type="CSGCylinder3D" parent="." unique_id=1822898164]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0)
+height = 3.711914
+
+[node name="CSGBox3D" type="CSGBox3D" parent="." unique_id=1459633504]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0047454834, -0.015296757, -0.41231778)
+size = Vector3(2.5923157, 0.23474121, 2.303711)
+material = SubResource("StandardMaterial3D_sc64s")
+
+[node name="CSGSphere3D" type="CSGSphere3D" parent="." unique_id=778016610]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0.23281324, 1.0350661)
+radius = 0.43636248
+material = SubResource("StandardMaterial3D_37hvr")

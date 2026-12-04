@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://dl3wjnk62ombe"]
 
 [ext_resource type="PackedScene" uid="uid://cnj3y44v20njk" path="res://scenes/test_orbitum_node.tscn" id="1_tjvxm"]
+[ext_resource type="PackedScene" uid="uid://c0txcbiaeuhik" path="res://scenes/tiny_ship.tscn" id="2_hx1lv"]
 
 [node name="GameMain" type="Node3D" unique_id=581626692]
 
@@ -16,3 +17,6 @@ initial_velocity = Vector3(2, 0, 0)
 [node name="TestOrbitumNode3" parent="." unique_id=1572902222 instance=ExtResource("1_tjvxm")]
 initial_position = Vector3(0, 0, 4)
 initial_velocity = Vector3(3, 0, 0)
+
+[node name="TinyShip" parent="." unique_id=1683015807 instance=ExtResource("2_hx1lv")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.318699, 0, 4.771236)

@@ -132,7 +132,7 @@ public partial class SpaceEngine : Node
             }
 
             objectIdToNode3d.Add(value.Item2, node);
-            node.Set("object_id", checked((long)value.Item2));
+            node.Set("orbitum_id", checked((long)value.Item2));
         }
 
         // Update all connected Objects (using single thread because scene-tree operations are not thread safe)
@@ -177,6 +177,36 @@ public partial class SpaceEngine : Node
         System.Numerics.Quaternion cRot = new(rot.X, rot.Y, rot.Z, rot.W);
 
         core.command.SpawnObject(checked((ulong)jobId), cPos, cVel, cRot, mass);
+    }
+
+
+
+
+    // =============== GODOT COMMAND IMPLEMENTATION ======================
+
+    public void Command_AccelerateGlobal(long objectId, Godot.Vector3 amount)
+    {
+        if (objectId <= 0)
+        {
+            GD.PushWarning($"Invalid objectId: {objectId}");
+            return;
+        }
+
+        ulong cObjectId = (ulong)objectId;
+
+        if (!objectIdToNode3d.ContainsKey(cObjectId))
+        {
+            GD.PushWarning($"Object {cObjectId} is not registered.");
+            return;
+        }
+
+        Orbitum.Vector3d cAmount = new(
+            amount.X,
+            amount.Y,
+            amount.Z
+        );
+
+        core.command.AccelerateGlobal(cObjectId, cAmount);
     }
 
 }
