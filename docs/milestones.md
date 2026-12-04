@@ -20,6 +20,10 @@ See [M2 in the roadmap](roadmap.md#m2--orbitum-simulation-and-large-world-founda
 
 ## 2026-12-04 — First controllable spaceship
 
+![First controllable Orbitum spaceship rendered in Godot](images/2026-12-04-first-controllable-spaceship.webp)
+
+*Original screenshot supplied by the project owner: the first keyboard-controlled Orbitum spaceship.*
+
 The simulation now runs automatically, with synchronized Godot and Orbitum physics rates and Godot's built-in physics interpolation. The owner successfully tested smooth visual movement at 2 TPS.
 
 The first controllable spaceship extends the GDScript OrbitumNode base class and overrides its `_orbitum_update(delta)` callback. Directional input sends world-space acceleration commands through the C# SpaceEngine bridge to Orbitum. The simulation integrates acceleration and velocity, publishes snapshots, and Godot applies the resulting transforms during its physics callbacks.
