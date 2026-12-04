@@ -14,6 +14,16 @@ Two simulated objects moved at their expected constant velocities, with complete
 
 This marks the first visible scene-node movement driven by Orbitum, rather than console-only output. The local prototype connects GDScript OrbitumNode instances to a C# SpaceEngine autoload through asynchronous spawn jobs, stable simulation IDs and main-thread snapshot synchronization.
 
-Automatic ticking, interpolation, floating origin and gravity remain future work. The screenshot documents the visual result; the motion and integration behavior are owner-reported and were not independently reproduced.
+At this stage, automatic ticking, interpolation, floating origin and gravity were still future work. The screenshot documents the visual result; the motion and integration behavior are owner-reported and were not independently reproduced.
 
 See [M2 in the roadmap](roadmap.md#m2--orbitum-simulation-and-large-world-foundation) for the remaining implementation goals.
+
+## 2026-12-04 — First controllable spaceship
+
+The simulation now runs automatically, with synchronized Godot and Orbitum physics rates and Godot's built-in physics interpolation. The owner successfully tested smooth visual movement at 2 TPS.
+
+The first controllable spaceship extends the GDScript OrbitumNode base class and overrides its `_orbitum_update(delta)` callback. Directional input sends world-space acceleration commands through the C# SpaceEngine bridge to Orbitum. The simulation integrates acceleration and velocity, publishes snapshots, and Godot applies the resulting transforms during its physics callbacks.
+
+This is the first reported complete bidirectional gameplay loop: input → command → simulation → snapshot → rendered movement. Releasing thrust leaves inertial motion rather than directly setting the ship's position.
+
+The prototype currently uses world-axis translation; rotational controls, ship-relative thrust, gravity, docking and the full local vertical slice remain open. The successful interactive run is owner-reported, not independently reproduced.
