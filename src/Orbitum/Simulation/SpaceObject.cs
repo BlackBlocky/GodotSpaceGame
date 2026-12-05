@@ -22,23 +22,38 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
 
     public double Mass = mass;
 
+    // TODO: Handle parent destruction velcoity handling
+
     // Note: Id = 0 is unvalid (no parent). Only set with SetParent() (Expect Tick loop)
     // Note: Parents that are not a Planet basically ignore physics. (Used e.g. for a player in a ship)
     public ulong parentId = 0;
+    public bool isParentPlanet = false;
     public bool parentIsInvalid = false; // Set if invalidtility was found.
+    public Vector3d SafedParentVelocity = Orbitum.Vector3d.Zero;
     // (parentIsInvalid is technially thread-unsafe, but in this case atomar (different threads will only write true))
 
     public Orbitum.Vector3df RelativePosition; // Used for godot. (How far is the object from e.g. the player)
 
 
     // Not thread and not inTick safe!
-    public void SetParent(ulong newParentId)
+    public void SetParent(ulong newParentId, bool isNewParentPlanet)
     {
         parentId = newParentId;
         parentIsInvalid = false;
-        Velocity = Vector3d.Zero; // Switching to realtive velocity
+        isParentPlanet = isNewParentPlanet;
+
+        // Only relative Velocity on non planets
+        if (!isNewParentPlanet) Velocity = Vector3d.Zero; // Switching to realtive velocity
     }
 
+    // Not thread safe is parent tranveringing is happend at the same time!
+    public void RemoveParent()
+    {
+        parentId = 0;
+        parentIsInvalid = false;
+
+        if (!isParentPlanet) Velocity += SafedParentVelocity; // Keep SpaceObject relative velocity
+    }
 
     public void UpdateRelativePosition(Vector3d origin) {
         Vector3d relative = Position - origin;
@@ -62,8 +77,10 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     }
 
 
-    private Orbitum.Vector3d NextPosition;
-    private Orbitum.Vector3d NextVelocity;
+    public Orbitum.Vector3d NextPosition { get; private set; } = new();
+    public Orbitum.Vector3d NextVelocity { get; private set; } = new();
+
+    public Orbitum.Vector3d PreTickVelocity { get; private set; } = new();
 
     // Using Velocity Verlet for Dynamic Step. t must be the time BEFORE the tick.
     public void DynamicPhysicsStep_CalcNext(double dt, double t)
@@ -77,6 +94,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
 
         // Calc new velocity
         NextVelocity = Velocity + (currentAcc + newAcc) * (0.5 * dt);
+        PreTickVelocity = Velocity;
 
         Acceleration = Vector3d.Zero; // Keep acceleration reset promise
 

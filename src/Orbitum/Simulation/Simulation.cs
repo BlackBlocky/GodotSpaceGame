@@ -178,10 +178,7 @@ public class Simulation(ILogger logger)
                 if (!page.Array[i].isValid) continue;
 
                 // Remove invalid parent references
-                if (page.Array[i].parentIsInvalid) {
-                    page.Array[i].parentId = 0;
-                    page.Array[i].parentIsInvalid = false;
-                }
+                if (page.Array[i].parentIsInvalid) page.Array[i].RemoveParent(); // Safe cause no parent-lookups in this phase
 
                 page.Array[i].DynamicPhysicsStep_CalcNext(dt, simTime);
             }
@@ -208,7 +205,7 @@ public class Simulation(ILogger logger)
 
                 // Get currents parent. If currents parent doesnt exist, remove its parent id
                 // Also apply currents calculated phyical values
-                CollectParentDataAndCleanup(ref current, page.parentsDeltaDataList);
+                CollectParentDataAndOrganization(ref current, page.parentsDeltaDataList);
                 current.DynamicPhysicsStep_Apply(page.parentsDeltaDataList);
                 current.UpdateRelativePosition(Vector3d.Zero); // DEBUG: Zero for now, later player pos (or cam pos)
 
@@ -238,12 +235,17 @@ public class Simulation(ILogger logger)
     // Works its way through all targets upper parents and adds their deltas into the list.
     // Fully clears and inserts data into parentsDeltaDataList
     // Will remove dead parent references from objects
+    // Also updates the SafedParentVelocity field in SpaceObjects that have a parent
     // Warning: Not infity loop safe! (Back to target references e.g.)
-    private void CollectParentDataAndCleanup(
+    private void CollectParentDataAndOrganization(
         ref SpaceObject target,
         List<(Vector3d positionDelta, Quaternion rotationDelta)> parentsDeltaDataList)
     {
         parentsDeltaDataList.Clear();
+
+        Vector3d oldTargetParentVelocity = Vector3d.Zero;
+        Vector3d newTargetParentVelocity = Vector3d.Zero;
+        bool topParentIsInvalid = false;
 
         scoped ref SpaceObject preCurrent = ref invalidObject; // used for cleanup
         scoped ref SpaceObject current = ref target;
@@ -251,8 +253,11 @@ public class Simulation(ILogger logger)
         {
             preCurrent = ref current;
             current = ref GetSpaceObjectById(current.parentId);
+
             if (!current.isValid)
             {
+                topParentIsInvalid = true; // There are not any uppers by design
+
                 // Case: Parent is unvalid: Cleanup
                 if (!preCurrent.isValid) break;
                 preCurrent.parentIsInvalid = true;
@@ -260,11 +265,23 @@ public class Simulation(ILogger logger)
             }
 
             // Only add deltaData if not planet, but keep the loop going (planet could have a non planet parent)
-            if (!current.isPlanet) {
+            if (!current.isPlanet)
+            {
                 parentsDeltaDataList.Add(
                     (current.PositionDelta, current.RotationDelta)
                 );
+
+                // Add up velocites from non parent planets to target (NextVelcoity wont be changed in second Tick step)
+                oldTargetParentVelocity += current.PreTickVelocity;
+                newTargetParentVelocity += current.NextVelocity;
             }
+        }
+
+        if (!topParentIsInvalid) target.SafedParentVelocity = newTargetParentVelocity;
+        else
+        {
+            Vector3d extractedInvalidParentVelocity = target.SafedParentVelocity - oldTargetParentVelocity;
+            target.SafedParentVelocity = newTargetParentVelocity + extractedInvalidParentVelocity;
         }
     }
 
