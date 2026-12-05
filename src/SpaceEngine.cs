@@ -53,7 +53,7 @@ public partial class SpaceEngine : Node
         // Godot Connfig ============
         ProcessPhysicsPriority = -100;
 
-        //TestRunner.RunTests(new SpaceEngineGodotLogger());
+        TestRunner.RunTests(new SpaceEngineGodotLogger());
     }
 
     /*

@@ -332,13 +332,6 @@ public class Simulation(ILogger logger)
     private const double TestPhysicsTolerance = 1e-9;
     private const int LargeTestObjectCount = 100_000;
 
-    private sealed class TestNoOpLogger : ILogger
-    {
-        public void Info(string message) { }
-        public void Warning(string message) { }
-        public void Error(string message) { }
-    }
-
     [OrbitumTest("Simulation - Object lifecycle and lookup")]
     private static void TestObjectLifecycle()
     {
