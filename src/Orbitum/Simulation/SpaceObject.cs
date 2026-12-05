@@ -36,6 +36,13 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     public Orbitum.Vector3df RelativePosition; // Used for godot. (How far is the object from e.g. the player)
 
 
+
+    // WARNING: Circular parent relationships are not supported.
+    // Creating a cycle in the parent hierarchy will cause an infinite
+    // loop during parent traversal and may eventually exhaust memory.
+    // The caller is responsible for ensuring an acyclic parent hierarchy.
+    // TODO: Implement cycle prevention when assigning parents.
+
     // Not thread and not inTick safe!
     public void SetParent(ulong newParentId, bool isNewParentPlanet)
     {
@@ -126,6 +133,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     {
         Position = NextPosition;
         Velocity = NextVelocity + NextVelcoityParentFix;
+        NextVelcoityParentFix = Vector3d.Zero;
 
         // Add Parent Deltas, if there is a parent. (And its not a planet)
         foreach((Vector3d positionDelta, Quaternion rotationDelta) in parentsDeltaDataList) {
