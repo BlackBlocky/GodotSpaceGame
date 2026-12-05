@@ -85,7 +85,7 @@ public class Simulation(ILogger logger)
 
     public ref SpaceObject GetSpaceObjectById(ulong id)
     {
-        if (objectIdToIndex.TryGetValue(id, out int index))
+        if (id != 0 && objectIdToIndex.TryGetValue(id, out int index))
         {
             return ref GetSpaceObjectByIndex(index);
         }
@@ -94,13 +94,18 @@ public class Simulation(ILogger logger)
 
 
     // Returns -1 if object doesnt exists
-    public int GetSpaceObjectIndexById(ulong id) {
+    public int GetSpaceObjectIndexById(ulong id)
+    {
         if (objectIdToIndex.TryGetValue(id, out int index))
         {
             return index;
         }
         return -1;
     }
+
+    // Keep (objectId, parentId) connection for ONLY the next Tick. Is cleared after NextTick.
+    // Objects with no Parent will just be pointing to 0 (invalid object)
+    private readonly Dictionary<ulong, ulong> deletedObjectIdToParentId = new(16);
 
     // Non-Thread Safe!
     public void RemoveSpaceObjectById(ulong id)
@@ -112,6 +117,10 @@ public class Simulation(ILogger logger)
             int pageIndex = index % PAGE_SIZE;
 
             ArrayPage<SpaceObject> currentPage = spaceObjects[page]!;
+
+            // Safe objects parent id to deletedObjectIdToParentId Dict
+            deletedObjectIdToParentId.Add(id, currentPage.Array[pageIndex].parentId);
+
             currentPage.Array[pageIndex].isValid = false;
 
             indexQueue.Recycle(index);
@@ -177,8 +186,23 @@ public class Simulation(ILogger logger)
             {
                 if (!page.Array[i].isValid) continue;
 
+                ref SpaceObject current = ref page.Array[i];
+
                 // Remove invalid parent references
-                if (page.Array[i].parentIsInvalid) page.Array[i].RemoveParent(); // Safe cause no parent-lookups in this phase
+                if (current.parentIsInvalid) page.Array[i].RemoveParent(ref invalidObject); // Safe cause no parent-lookups in this phase
+
+                // Check if there are gaps in parent chain. Try to fix it, if not possible. Sets tags according to result
+                current.parentTreeWasChanged = false; // reset the old flag
+                if (current.parentId != 0 && !GetSpaceObjectById(current.parentId).isValid)
+                {
+                    if (TryFindHigherChainedParentId(current.parentId, out ulong foundId))
+                    {
+                        current.parentId = foundId;
+                        current.isParentPlanet = GetSpaceObjectById(foundId).isPlanet;
+                        current.parentTreeWasChanged = true;
+                    }
+                    else current.parentIsInvalid = true;
+                }
 
                 page.Array[i].DynamicPhysicsStep_CalcNext(dt, simTime);
             }
@@ -203,9 +227,11 @@ public class Simulation(ILogger logger)
 
                 ref SpaceObject current = ref page.Array[i];
 
-                // Get currents parent. If currents parent doesnt exist, remove its parent id
+                // Get currents parent. Is safe of invalidParents
                 // Also apply currents calculated phyical values
-                CollectParentDataAndOrganization(ref current, page.parentsDeltaDataList);
+                // Promise that there arent gapred parent
+                CollectParentData(ref current, page.parentsDeltaDataList);
+
                 current.DynamicPhysicsStep_Apply(page.parentsDeltaDataList);
                 current.UpdateRelativePosition(Vector3d.Zero); // DEBUG: Zero for now, later player pos (or cam pos)
 
@@ -213,6 +239,8 @@ public class Simulation(ILogger logger)
                 spaceObjectOutputsBufferNext[index].Add(new SpaceObjectOutput(current.Id, current.RelativePosition, current.Rotation));
             }
         });
+
+        deletedObjectIdToParentId.Clear(); // Data isnt needed anymore
 
         // Switch buffers
         lock (spaceObjectOutputsLock)
@@ -227,17 +255,15 @@ public class Simulation(ILogger logger)
 
         PassedTicks++;
         logger.Info($"Passed Tick, total: {PassedTicks}");
-
-
     }
 
 
     // Works its way through all targets upper parents and adds their deltas into the list.
     // Fully clears and inserts data into parentsDeltaDataList
-    // Will remove dead parent references from objects
     // Also updates the SafedParentVelocity field in SpaceObjects that have a parent
     // Warning: Not infity loop safe! (Back to target references e.g.)
-    private void CollectParentDataAndOrganization(
+    // Warning: Only use this with a promise that parent chain doesnt have gaps!
+    private void CollectParentData(
         ref SpaceObject target,
         List<(Vector3d positionDelta, Quaternion rotationDelta)> parentsDeltaDataList)
     {
@@ -245,24 +271,15 @@ public class Simulation(ILogger logger)
 
         Vector3d oldTargetParentVelocity = Vector3d.Zero;
         Vector3d newTargetParentVelocity = Vector3d.Zero;
-        bool topParentIsInvalid = false;
 
-        scoped ref SpaceObject preCurrent = ref invalidObject; // used for cleanup
+        bool totalParentTreeWasChanged = target.parentTreeWasChanged; // currently unsued. May used for limitation fix
+
         scoped ref SpaceObject current = ref target;
-        while (current.isValid && current.parentId != 0)
+        while (current.isValid && current.parentId != 0 && !current.parentIsInvalid)
         {
-            preCurrent = ref current;
+            // We know that this parent is valid, because of the parentIsInvalid flag
             current = ref GetSpaceObjectById(current.parentId);
-
-            if (!current.isValid)
-            {
-                topParentIsInvalid = true; // There are not any uppers by design
-
-                // Case: Parent is unvalid: Cleanup
-                if (!preCurrent.isValid) break;
-                preCurrent.parentIsInvalid = true;
-                break;
-            }
+            totalParentTreeWasChanged = current.parentTreeWasChanged || totalParentTreeWasChanged;
 
             // Only add deltaData if not planet, but keep the loop going (planet could have a non planet parent)
             if (!current.isPlanet)
@@ -277,14 +294,36 @@ public class Simulation(ILogger logger)
             }
         }
 
-        if (!topParentIsInvalid) target.SafedParentVelocity = newTargetParentVelocity;
+        // Known limitation:
+        // Consecutive parent deletions within adjacent simulation ticks
+        // may cause incorrect inherited velocity due to stale cached data.
+        if (!target.parentIsInvalid && !target.parentTreeWasChanged) target.SafedParentVelocity = newTargetParentVelocity;
         else
         {
             Vector3d extractedInvalidParentVelocity = target.SafedParentVelocity - oldTargetParentVelocity;
             target.SafedParentVelocity = newTargetParentVelocity + extractedInvalidParentVelocity;
+
+            // Add lost velocity from removed parents if parentTreeWasChanged was changed
+            if(target.parentTreeWasChanged) target.NextVelcoityParentFix += extractedInvalidParentVelocity;
         }
     }
 
+    // Trys to find a higher parent id in a gaped parent chain. If not succesfull, return false
+    private bool TryFindHigherChainedParentId(ulong deadParentId, out ulong foundParentId) {
+        if (deletedObjectIdToParentId.TryGetValue(deadParentId, out ulong foundId))
+        {
+            foundParentId = foundId;
+            if (foundId == 0) return false;
+
+            if (GetSpaceObjectById(foundId).isValid) return true;
+            else return TryFindHigherChainedParentId(foundId, out foundParentId);
+        }
+        else
+        {
+            foundParentId = 0;
+            return false;
+        }
+    }
 
     // ================= TESTS =================
     // Tests generated by OpenAI Codex.

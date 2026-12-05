@@ -29,6 +29,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     public ulong parentId = 0;
     public bool isParentPlanet = false;
     public bool parentIsInvalid = false; // Set if invalidtility was found.
+    public bool parentTreeWasChanged = false;
     public Vector3d SafedParentVelocity = Orbitum.Vector3d.Zero;
     // (parentIsInvalid is technially thread-unsafe, but in this case atomar (different threads will only write true))
 
@@ -47,12 +48,25 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     }
 
     // Not thread safe is parent tranveringing is happend at the same time!
-    public void RemoveParent()
+    public void RemoveParent(ref SpaceObject parentObj)
     {
         parentId = 0;
         parentIsInvalid = false;
 
-        if (!isParentPlanet) Velocity += SafedParentVelocity; // Keep SpaceObject relative velocity
+        if (!isParentPlanet)
+        {
+            // use SafedParentVelocity if there no higher parents
+            // if there are, use higher parent velocity and reparent to it
+            if (!parentObj.isValid || parentObj.parentId == 0)
+            {
+                Velocity += SafedParentVelocity; // Keep SpaceObject relative velocity
+            }
+            else
+            {
+                SetParent(parentObj.parentId, parentObj.isParentPlanet);
+                Velocity = parentObj.Velocity;
+            }
+        }
     }
 
     public void UpdateRelativePosition(Vector3d origin) {
@@ -77,8 +91,13 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     }
 
 
-    public Orbitum.Vector3d NextPosition { get; private set; } = new();
-    public Orbitum.Vector3d NextVelocity { get; private set; } = new();
+    public Orbitum.Vector3d NextPosition;
+    public Orbitum.Vector3d NextVelocity;
+
+    // Known limitation:
+    // Consecutive parent deletions within adjacent simulation ticks
+    // may cause incorrect inherited velocity due to stale cached data.
+    public Orbitum.Vector3d NextVelcoityParentFix;
 
     public Orbitum.Vector3d PreTickVelocity { get; private set; } = new();
 
@@ -106,7 +125,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     public void DynamicPhysicsStep_Apply(List<(Vector3d positionDelta, Quaternion rotationDelta)> parentsDeltaDataList)
     {
         Position = NextPosition;
-        Velocity = NextVelocity;
+        Velocity = NextVelocity + NextVelcoityParentFix;
 
         // Add Parent Deltas, if there is a parent. (And its not a planet)
         foreach((Vector3d positionDelta, Quaternion rotationDelta) in parentsDeltaDataList) {
