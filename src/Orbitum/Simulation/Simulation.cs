@@ -21,7 +21,7 @@ public class Simulation(ILogger logger)
 
     private readonly ILogger logger = logger;
 
-    private ulong idCounter = 1;
+    private ulong idCounter = 1; // Note: Id = 0 is a unvalid ID!!!
     public const int CLEANUP_INTERVALL_SECONDS = 32;
 
     public const int PAGE_SIZE = 128;
@@ -40,7 +40,7 @@ public class Simulation(ILogger logger)
 
     // ================= Source =================
 
-    private SpaceObject invalidObject = default;
+    private SpaceObject invalidObject = default; // Unsafe cause it could be changed (just dont mess with it lol)
     public ref SpaceObject GetSpaceObjectByIndex(int index)
     {
         int page = index / PAGE_SIZE;
@@ -176,6 +176,13 @@ public class Simulation(ILogger logger)
             for (int i = 0; i < page.Array.Length; i++)
             {
                 if (!page.Array[i].isValid) continue;
+
+                // Remove invalid parent references
+                if (page.Array[i].parentIsInvalid) {
+                    page.Array[i].parentId = 0;
+                    page.Array[i].parentIsInvalid = false;
+                }
+
                 page.Array[i].DynamicPhysicsStep_CalcNext(dt, simTime);
             }
         });
@@ -198,7 +205,11 @@ public class Simulation(ILogger logger)
                 if (!page.Array[i].isValid) continue;
 
                 ref SpaceObject current = ref page.Array[i];
-                current.DynamicPhysicsStep_Apply();
+
+                // Get currents parent. If currents parent doesnt exist, remove its parent id
+                // Also apply currents calculated phyical values
+                CollectParentDataAndCleanup(ref current, page.parentsDeltaDataList);
+                current.DynamicPhysicsStep_Apply(page.parentsDeltaDataList);
                 current.UpdateRelativePosition(Vector3d.Zero); // DEBUG: Zero for now, later player pos (or cam pos)
 
                 // Node: Page-Index = BufferList-Index
@@ -223,6 +234,39 @@ public class Simulation(ILogger logger)
 
     }
 
+
+    // Works its way through all targets upper parents and adds their deltas into the list.
+    // Fully clears and inserts data into parentsDeltaDataList
+    // Will remove dead parent references from objects
+    // Warning: Not infity loop safe! (Back to target references e.g.)
+    private void CollectParentDataAndCleanup(
+        ref SpaceObject target,
+        List<(Vector3d positionDelta, Quaternion rotationDelta)> parentsDeltaDataList)
+    {
+        parentsDeltaDataList.Clear();
+
+        scoped ref SpaceObject preCurrent = ref invalidObject; // used for cleanup
+        scoped ref SpaceObject current = ref target;
+        while (current.isValid && current.parentId != 0)
+        {
+            preCurrent = ref current;
+            current = ref GetSpaceObjectById(current.parentId);
+            if (!current.isValid)
+            {
+                // Case: Parent is unvalid: Cleanup
+                if (!preCurrent.isValid) break;
+                preCurrent.parentIsInvalid = true;
+                break;
+            }
+
+            // Only add deltaData if not planet, but keep the loop going (planet could have a non planet parent)
+            if (!current.isPlanet) {
+                parentsDeltaDataList.Add(
+                    (current.PositionDelta, current.RotationDelta)
+                );
+            }
+        }
+    }
 
 
     // ================= TESTS =================
