@@ -3,20 +3,39 @@
 [ext_resource type="PackedScene" uid="uid://cnj3y44v20njk" path="res://scenes/test_orbitum_node.tscn" id="1_tjvxm"]
 [ext_resource type="PackedScene" uid="uid://c0txcbiaeuhik" path="res://scenes/tiny_ship.tscn" id="2_hx1lv"]
 
+[sub_resource type="Environment" id="Environment_hx1lv"]
+background_color = Color(0.49840087, 0.677339, 1, 1)
+background_energy_multiplier = 0.08
+ambient_light_color = Color(0.17254902, 0.17254902, 0.043137256, 1)
+ssr_enabled = true
+ssao_enabled = true
+sdfgi_use_occlusion = true
+glow_enabled = true
+glow_intensity = 0.66
+glow_strength = 1.12
+glow_bloom = 0.09
+
 [node name="GameMain" type="Node3D" unique_id=581626692]
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1240724602]
+transform = Transform3D(-0.99999976, 0, 0.0006755909, 0.0003150656, 0.8845973, 0.46635562, -0.0005976258, 0.4663557, -0.8845971, 4.7683716e-07, 3.7285914, -4.748495)
 
 [node name="TestOrbitumNode" parent="." unique_id=356899037 instance=ExtResource("1_tjvxm")]
-initial_velocity = Vector3(1, 0, 0)
+initial_velocity = Vector3(0, 0, 1)
 
 [node name="TestOrbitumNode2" parent="." unique_id=889910387 instance=ExtResource("1_tjvxm")]
-initial_position = Vector3(0, 0, 2)
-initial_velocity = Vector3(2, 0, 0)
+initial_position = Vector3(2, 0, 0)
+initial_velocity = Vector3(0, 0, 2)
 
 [node name="TestOrbitumNode3" parent="." unique_id=1572902222 instance=ExtResource("1_tjvxm")]
-initial_position = Vector3(0, 0, 4)
-initial_velocity = Vector3(3, 0, 0)
+initial_position = Vector3(4, 0, 0)
+initial_velocity = Vector3(0, 0, 3)
 
 [node name="TinyShip" parent="." unique_id=1683015807 instance=ExtResource("2_hx1lv")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.318699, 0, 4.771236)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.9975963)
+initial_position = Vector3(-3, 0, -3)
+
+[node name="Camera3D" type="Camera3D" parent="TinyShip" unique_id=1240493295]
+transform = Transform3D(-1, -4.3058475e-16, -8.7422784e-08, -4.321551e-08, 0.86927557, 0.49432778, 7.599449e-08, 0.49432778, -0.86927557, 0, 3.1412, -3.3787684)
+environment = SubResource("Environment_hx1lv")
+fov = 84.1
