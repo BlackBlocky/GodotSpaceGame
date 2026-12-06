@@ -33,15 +33,25 @@ public class SpaceEngineGodotLogger : ILogger {
 public partial class SpaceEngine : Node
 {
     public static SpaceEngine Instance { get; private set; } = null!;
-    private Thread? simulationThread;
+    private Thread? simulationThread = null;
 
     public override void _EnterTree()
     {
         Instance = this;
 
-        // Orbitum Config (Be ready immediatly) ============
-        simulationThread = new(core.CoreSimulationLoop);
-        simulationThread.Start();
+#pragma warning disable CS0162
+        if (true)
+        { // Just an ez test toggle :P
+            // Orbitum Config (Be ready immediatly) ============
+            simulationThread = new(core.CoreSimulationLoop);
+            simulationThread.Start();
+        }
+        else
+        {
+            // Running tests in another thread, to not be blocking.
+            new Thread(() => TestRunner.RunTests(new SpaceEngineGodotLogger(), true, false)).Start();
+        }
+#pragma warning restore CS0162
     }
 
     readonly Core core = new(new SpaceEngineGodotLogger());
@@ -52,8 +62,6 @@ public partial class SpaceEngine : Node
 
         // Godot Connfig ============
         ProcessPhysicsPriority = -100;
-
-        TestRunner.RunTests(new SpaceEngineGodotLogger());
     }
 
     /*

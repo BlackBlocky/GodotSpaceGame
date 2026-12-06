@@ -11,7 +11,7 @@ internal static class ParentingBenchmarks
     private const int TargetTps = 60;
     private const double Dt = 1.0 / TargetTps;
 
-    [OrbitumTest("Parenting - Tick performance across chain depths", timeoutMs: 180_000)]
+    [OrbitumTest("Parenting - Tick performance across chain depths", timeoutMs: 180_000, isBenchmark: true)]
     private static void TestParentingPerformance()
     {
         (int ChainCount, int ChainLength)[] configurations =
@@ -24,7 +24,7 @@ internal static class ParentingBenchmarks
             BenchmarkParenting(chainCount, chainLength, tickCount: 100, warmupTicks: 50);
     }
 
-    [OrbitumTest("Parenting - Deletion and hierarchy repair performance", timeoutMs: 180_000)]
+    [OrbitumTest("Parenting - Deletion and hierarchy repair performance", timeoutMs: 180_000, isBenchmark: true)]
     private static void TestDeletionPerformance()
     {
         BenchmarkDeletion(10_000, 10, affectedChainCount: 1, deletionsPerChain: 1,

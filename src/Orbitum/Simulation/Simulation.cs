@@ -254,7 +254,7 @@ public class Simulation(ILogger logger)
 
 
         PassedTicks++;
-        logger.Info($"Passed Tick, total: {PassedTicks}");
+        //logger.Info($"Passed Tick, total: {PassedTicks}");
     }
 
 
@@ -691,7 +691,7 @@ public class Simulation(ILogger logger)
         AssertGeneratedStateAndOutput(simulation, initialStates, TestTickDuration);
     }
 
-    [OrbitumTest("Simulation - Tick performance for 100,000 objects", timeoutMs: 120_000)]
+    [OrbitumTest("Simulation - Tick performance for 100,000 objects", timeoutMs: 120_000, isBenchmark: true, repeat: 5)]
     private static void TestLargePopulationPerformance()
     {
         const int warmupTicks = 50;

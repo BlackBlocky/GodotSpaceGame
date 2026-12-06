@@ -10,12 +10,14 @@ using System.Threading;
 public sealed class OrbitumTestAttribute(
     string name,
     int repeat = 0,
-    int timeoutMs = 5000
+    int timeoutMs = 5000,
+    bool isBenchmark = false
 ) : Attribute
 {
     public string Name { get; } = name;
     public int Repeat { get; } = repeat;
     public int TimeoutMs { get; } = timeoutMs;
+    public bool IsBenchmark { get; } = isBenchmark;
 }
 
 internal sealed class TestNoOpLogger : ILogger
@@ -41,7 +43,7 @@ public class TestRunner() {
     public static ILogger Logger => currentLogger.Value
         ?? throw new InvalidOperationException("The test logger is only available while a test is running.");
 
-    public static void RunTests(ILogger logger)
+    public static void RunTests(ILogger logger, bool runUnit, bool runBenchmark)
     {
         Assembly assembly = typeof(OrbitumTestAttribute).Assembly;
 
@@ -57,10 +59,12 @@ public class TestRunner() {
                 BindingFlags.Public |
                 BindingFlags.NonPublic))
             {
-                if (method.GetCustomAttribute<OrbitumTestAttribute>() == null)
-                    continue;
+                var attribute = method.GetCustomAttribute<OrbitumTestAttribute>();
+                if (attribute == null) continue;
 
-                if (RunTest(method, logger)) successfullTests++;
+                if ((attribute.IsBenchmark && !runBenchmark) || (!attribute.IsBenchmark && !runUnit)) continue;
+
+                if (RunTest(method, logger, attribute!)) successfullTests++;
                 totalTests++;
             }
         }
@@ -70,10 +74,8 @@ public class TestRunner() {
     }
 
     // returns true on success
-    private static bool RunTest(MethodInfo method, ILogger logger)
+    private static bool RunTest(MethodInfo method, ILogger logger, OrbitumTestAttribute attribute)
     {
-        var attribute = method.GetCustomAttribute<OrbitumTestAttribute>();
-
         Stopwatch sw = new();
         bool testSuccessfull = true;
 
