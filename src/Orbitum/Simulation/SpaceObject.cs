@@ -36,7 +36,6 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     public Orbitum.Vector3df RelativePosition; // Used for godot. (How far is the object from e.g. the player)
 
 
-
     // WARNING: Circular parent relationships are not supported.
     // Creating a cycle in the parent hierarchy will cause an infinite
     // loop during parent traversal and may eventually exhaust memory.
@@ -64,8 +63,13 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     }
 
     // Not thread safe is parent tranveringing is happend at the same time!
-    public void RemoveParent(ref SpaceObject parentObj)
+    public void RemoveParent(ref SpaceObject parentObj, ILogger logger)
     {
+        if (parentObj.isValid && parentObj.Id != parentId) {
+            logger.Error($"Tried to remove parent with id {parentObj.Id}, but the parent of the object {Id} is {parentId}");
+            return;
+        }
+
         parentId = 0;
         parentIsInvalid = false;
 

@@ -41,7 +41,7 @@ internal static class ParentingTests
         AssertState(simulation, second, parent, -17, -3, 8);
         AssertState(simulation, parent, 0, 116, 8, 0);
 
-        simulation.GetSpaceObjectById(second).RemoveParent(ref simulation.GetSpaceObjectById(parent));
+        simulation.GetSpaceObjectById(second).RemoveParent(ref simulation.GetSpaceObjectById(parent), new TestNoOpLogger());
         AssertState(simulation, second, 0, -17, 5, 8);
         simulation.DoTick(Dt);
         AssertState(simulation, second, 0, -12, 5, 0);
@@ -64,7 +64,7 @@ internal static class ParentingTests
         Attach(simulation, child, second);
         simulation.DoTick(Dt);
         AssertState(simulation, child, second, 16, 0, -4);
-        simulation.GetSpaceObjectById(child).RemoveParent(ref simulation.GetSpaceObjectById(second));
+        simulation.GetSpaceObjectById(child).RemoveParent(ref simulation.GetSpaceObjectById(second), new TestNoOpLogger());
         simulation.DoTick(Dt);
         AssertState(simulation, child, 0, 12, -4, 0);
     }
@@ -383,7 +383,7 @@ internal static class ParentingTests
         Simulation simulation = new(new TestNoOpLogger());
         ulong[] chain = CreateChain(simulation, 3);
         simulation.DoTick(Dt);
-        simulation.GetSpaceObjectById(chain[0]).RemoveParent(ref simulation.GetSpaceObjectById(chain[1]));
+        simulation.GetSpaceObjectById(chain[0]).RemoveParent(ref simulation.GetSpaceObjectById(chain[1]), new TestNoOpLogger());
         Assert.Equal(chain[2], simulation.GetSpaceObjectById(chain[0]).parentId);
         simulation.DoTick(Dt);
         // Regression: RemoveParent copies the intermediate parent's velocity, losing the child's own term.
@@ -475,7 +475,7 @@ internal static class ParentingTests
         simulation.DoTick(Dt);
         AssertState(simulation, leaf, planet, 10, 2, 8);
 
-        simulation.GetSpaceObjectById(leaf).RemoveParent(ref simulation.GetSpaceObjectById(planet));
+        simulation.GetSpaceObjectById(leaf).RemoveParent(ref simulation.GetSpaceObjectById(planet), new TestNoOpLogger());
         simulation.DoTick(Dt);
         // Regression: RemoveParent skips the cache for planet links, even when it contains ordinary ancestors.
         AssertState(simulation, leaf, 0, 20, 10, 0);

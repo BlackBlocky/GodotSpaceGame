@@ -189,7 +189,7 @@ public class Simulation(ILogger logger)
                 ref SpaceObject current = ref page.Array[i];
 
                 // Remove invalid parent references
-                if (current.parentIsInvalid) page.Array[i].RemoveParent(ref invalidObject); // Safe cause no parent-lookups in this phase
+                if (current.parentIsInvalid) page.Array[i].RemoveParent(ref invalidObject, logger); // Safe cause no parent-lookups in this phase
 
                 // Check if there are gaps in parent chain. Try to fix it, if not possible. Sets tags according to result
                 current.parentTreeWasChanged = false; // reset the old flag
