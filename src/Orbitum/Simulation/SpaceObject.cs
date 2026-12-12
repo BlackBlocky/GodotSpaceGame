@@ -43,8 +43,17 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     // The caller is responsible for ensuring an acyclic parent hierarchy.
     // TODO: Implement cycle prevention when assigning parents.
 
+    // TODO:
+    /*
+    public enum ParentingMode : byte
+    {
+        KeepGlobalVelocity,
+        MatchParentVelocity
+    }
+    */
+
     // Not thread and not inTick safe!
-    public void SetParent(ulong newParentId, bool isNewParentPlanet)
+    public void SetParent(ulong newParentId, bool isNewParentPlanet, Vector3d parentVelocity)
     {
         parentId = newParentId;
         parentIsInvalid = false;
@@ -70,8 +79,9 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
             }
             else
             {
-                SetParent(parentObj.parentId, parentObj.isParentPlanet);
-                Velocity = parentObj.Velocity;
+                Vector3d safedVelocity = Velocity; // Keep own velocity
+                SetParent(parentObj.parentId, parentObj.isParentPlanet, parentObj.Velocity);
+                Velocity = parentObj.Velocity + safedVelocity;
             }
         }
     }

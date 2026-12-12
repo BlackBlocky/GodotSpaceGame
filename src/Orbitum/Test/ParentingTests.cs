@@ -491,7 +491,7 @@ internal static class ParentingTests
     private static void Attach(Simulation simulation, ulong childId, ulong parentId, double? velocity = null)
     {
         ref SpaceObject child = ref simulation.GetSpaceObjectById(childId);
-        child.SetParent(parentId, simulation.GetSpaceObjectById(parentId).isPlanet);
+        child.SetParent(parentId, simulation.GetSpaceObjectById(parentId).isPlanet, simulation.GetSpaceObjectById(parentId).Velocity);
         if (velocity.HasValue)
             child.Velocity = X(velocity.Value);
     }

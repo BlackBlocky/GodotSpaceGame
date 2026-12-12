@@ -40,7 +40,7 @@ public partial class SpaceEngine : Node
         Instance = this;
 
 #pragma warning disable CS0162
-        if (true)
+        if (false)
         { // Just an ez test toggle :P
             // Orbitum Config (Be ready immediatly) ============
             simulationThread = new(core.CoreSimulationLoop);

@@ -150,7 +150,7 @@ internal static class ParentingBenchmarks
                     new Vector3d(chain % 113, depth, chain / 113), velocity, Quaternion.Identity, 1);
                 if (parent != 0)
                 {
-                    obj.SetParent(parent, false);
+                    obj.SetParent(parent, false, simulation.GetSpaceObjectById(parent).Velocity);
                     obj.Velocity = velocity;
                 }
                 ids[index] = obj.Id;
