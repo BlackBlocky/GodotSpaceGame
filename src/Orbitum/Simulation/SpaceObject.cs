@@ -65,7 +65,8 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     // Not thread safe is parent tranveringing is happend at the same time!
     public void RemoveParent(ref SpaceObject parentObj, ILogger logger)
     {
-        if (parentObj.isValid && parentObj.Id != parentId) {
+        if (parentObj.isValid && parentObj.Id != parentId)
+        {
             logger.Error($"Tried to remove parent with id {parentObj.Id}, but the parent of the object {Id} is {parentId}");
             return;
         }
@@ -73,20 +74,26 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
         parentId = 0;
         parentIsInvalid = false;
 
-        if (!isParentPlanet)
+        // use SafedParentVelocity if there no higher parents
+        // if there are, use higher parent velocity and reparent to it
+        if (!parentObj.isValid || parentObj.parentId == 0)
         {
-            // use SafedParentVelocity if there no higher parents
-            // if there are, use higher parent velocity and reparent to it
-            if (!parentObj.isValid || parentObj.parentId == 0)
-            {
-                Velocity += SafedParentVelocity; // Keep SpaceObject relative velocity
-            }
-            else
-            {
-                Vector3d safedVelocity = Velocity; // Keep own velocity
-                SetParent(parentObj.parentId, parentObj.isParentPlanet, parentObj.Velocity);
-                Velocity = parentObj.Velocity + safedVelocity;
-            }
+            Velocity += SafedParentVelocity; // Keep SpaceObject relative velocity
+        }
+        else
+        {
+            Vector3d safedVelocity = Velocity; // Keep own velocity
+
+            if (!isParentPlanet) // if not planet, added parent Velocity
+                safedVelocity += parentObj.Velocity;
+
+            SetParent(
+                parentObj.parentId,
+                parentObj.isParentPlanet,
+                parentObj.Velocity
+            );
+
+            Velocity = safedVelocity;
         }
     }
 

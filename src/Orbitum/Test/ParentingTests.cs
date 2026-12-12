@@ -463,22 +463,36 @@ internal static class ParentingTests
         AssertState(simulation, second, ordinaryRoot, 27, 2, 7);
     }
 
-    [OrbitumTest("Parenting - Detaching from a planet preserves inherited ordinary motion")]
+    [OrbitumTest("Parenting - Removing a planet parent preserves the higher parent and inherited motion")]
     private static void TestDetachFromPlanetKeepsInheritedVelocity()
     {
         Simulation simulation = new(new TestNoOpLogger());
+
         ulong root = AddObject(simulation, 8);
         ulong planet = AddObject(simulation, 0, planet: true);
         ulong leaf = AddObject(simulation, 2);
+
         Attach(simulation, planet, root, 5);
         Attach(simulation, leaf, planet);
+
         simulation.DoTick(Dt);
         AssertState(simulation, leaf, planet, 10, 2, 8);
 
-        simulation.GetSpaceObjectById(leaf).RemoveParent(ref simulation.GetSpaceObjectById(planet), new TestNoOpLogger());
+        simulation.GetSpaceObjectById(leaf).RemoveParent(
+            ref simulation.GetSpaceObjectById(planet),
+            new TestNoOpLogger()
+        );
+
         simulation.DoTick(Dt);
-        // Regression: RemoveParent skips the cache for planet links, even when it contains ordinary ancestors.
-        AssertState(simulation, leaf, 0, 20, 10, 0);
+
+        // Removing a planet parent must preserve the higher parent.
+        // The planet's own velocity must not be inherited.
+        // The leaf retains its relative velocity and inherited root motion.
+        AssertState(simulation, leaf, root, 20, 2, 8);
+
+        // Verify that the inherited velocity remains stable.
+        simulation.DoTick(Dt);
+        AssertState(simulation, leaf, root, 30, 2, 8);
     }
 
     private static ulong AddObject(Simulation simulation, double velocity, double position = 0, bool planet = false)
