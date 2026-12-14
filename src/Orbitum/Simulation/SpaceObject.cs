@@ -31,6 +31,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     public bool parentIsInvalid = false; // Set if invalidtility was found.
     public bool parentTreeWasChanged = false;
     public Vector3d SafedParentVelocity = Orbitum.Vector3d.Zero;
+    public Vector3d PreTickSafedParentVelocity = Orbitum.Vector3d.Zero; // Thread safety buffer
     // (parentIsInvalid is technially thread-unsafe, but in this case atomar (different threads will only write true))
 
     public Orbitum.Vector3df RelativePosition; // Used for godot. (How far is the object from e.g. the player)

@@ -193,6 +193,7 @@ public class Simulation(ILogger logger)
 
                 // Check if there are gaps in parent chain. Try to fix it, if not possible. Sets tags according to result
                 current.parentTreeWasChanged = false; // reset the old flag
+                current.PreTickSafedParentVelocity = current.SafedParentVelocity; // Store for future calculation
                 if (current.parentId != 0 && !GetSpaceObjectById(current.parentId).isValid)
                 {
                     if (TryFindHigherChainedParentId(current.parentId, out ulong foundId))
@@ -258,6 +259,14 @@ public class Simulation(ILogger logger)
     }
 
 
+    // Known limitation:
+    // Parent deletions in consecutive simulation ticks may result
+    // in incorrect inherited velocities due to stale velocity caches.
+    //
+    // Multiple deletions within the same tick are supported.
+    // At least one deletion-free simulation tick must occur
+    // between ticks containing parent deletions.
+
     // Works its way through all targets upper parents and adds their deltas into the list.
     // Fully clears and inserts data into parentsDeltaDataList
     // Also updates the SafedParentVelocity field in SpaceObjects that have a parent
@@ -269,10 +278,11 @@ public class Simulation(ILogger logger)
     {
         parentsDeltaDataList.Clear();
 
-        Vector3d oldTargetParentVelocity = Vector3d.Zero;
-        Vector3d newTargetParentVelocity = Vector3d.Zero;
+        Vector3d oldTargetParentVelocity = Vector3d.Zero; // Global
+        Vector3d newTargetParentVelocity = Vector3d.Zero; // Global
 
         bool totalParentTreeWasChanged = target.parentTreeWasChanged; // currently unsued. May used for limitation fix
+
 
         scoped ref SpaceObject current = ref target;
         while (current.isValid && current.parentId != 0 && !current.parentIsInvalid)
@@ -294,6 +304,25 @@ public class Simulation(ILogger logger)
             }
         }
 
+
+        // Calculate Gap Velocity if there is a leading gap
+        // When parentTreeWasChanged, so we got a leading gap. That means, the NEXT object is the FIRST AFTER the gap.
+        // So with the nexsts datas, we can calculate all missing velocity from the gap
+        Vector3d restoredGapVelocity = Vector3d.Zero; // Local (only leading gap) (unimportend of !parentTreeWasChanged)
+        if (target.parentTreeWasChanged &&
+            !target.parentIsInvalid &&
+            target.parentId != 0)
+        {
+            ref SpaceObject parent = ref GetSpaceObjectById(target.parentId);
+
+            restoredGapVelocity =
+                target.PreTickSafedParentVelocity
+                - parent.PreTickSafedParentVelocity;
+
+            if (!parent.isPlanet)
+                restoredGapVelocity -= parent.PreTickVelocity;
+        }
+
         // Known limitation:
         // Consecutive parent deletions within adjacent simulation ticks
         // may cause incorrect inherited velocity due to stale cached data.
@@ -304,7 +333,7 @@ public class Simulation(ILogger logger)
             target.SafedParentVelocity = newTargetParentVelocity + extractedInvalidParentVelocity;
 
             // Add lost velocity from removed parents if parentTreeWasChanged was changed
-            if(target.parentTreeWasChanged) target.NextVelcoityParentFix += extractedInvalidParentVelocity;
+            if(target.parentTreeWasChanged) target.NextVelcoityParentFix += restoredGapVelocity;
         }
     }
 
