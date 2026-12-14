@@ -9,18 +9,19 @@ The canonical baseline workload is **100,000 Dynamic SpaceObjects**, with determ
 | Run | Date | Feature state | Objects | Warmup / measured ticks | Mean tick | Theoretical TPS | Change vs B01 |
 | --- | --- | --- | ---: | --- | ---: | ---: | ---: |
 | B01 | 2026-12-03 | Dynamic Verlet, paged parallel update, triple-buffer output, zero gravity | 100,000 | 50 / 100 | 1.241 ms | 805.9 | Baseline |
+| B02 | 2026-12-14 | Parenting-capable simulation, unparented objects, zero gravity | 100,000 | 50 / 100 per run (6 runs) | 2.181 ms | 458.5 | +75.7% |
 
 ### Mean tick duration — lower is better
 
 ```mermaid
 xychart-beta
     title "100,000 Dynamic objects — mean tick duration"
-    x-axis ["B01"]
-    y-axis "Milliseconds per tick" 0 --> 2
-    bar [1.241]
+    x-axis ["B01", "B02"]
+    y-axis "Milliseconds per tick" 0 --> 3
+    bar [1.241, 2.181]
 ```
 
-B01 remains the initial 100,000-object baseline; separate scaling and page-size experiments are recorded below. Append measured points as development progresses; do not invent future results. Use the same workload and hardware/build configuration when comparing runs.
+B01 remains the initial 100,000-object baseline. B02 is the mean of six runs of the same unparented Dynamic workload after the parenting implementation; see [individual B02 results](#b02--unparented-simulation-baseline-with-parenting-capable-objects). The observed change is +75.7% in mean tick duration, not an isolated measurement of parenting overhead: matching hardware, runtime and build conditions were not confirmed. Separate scaling, page-size and parenting experiments are recorded below. Append measured points as development progresses; do not invent future results. Use the same workload and hardware/build configuration when comparing runs.
 
 ### B01 derived metrics
 
