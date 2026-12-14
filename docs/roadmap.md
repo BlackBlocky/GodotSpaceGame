@@ -31,7 +31,7 @@
 - [x] Asynchronous spawn success handoff and job ID/object ID registration through the Godot autoload.
 - [ ] Relative acceleration, orbital commands, spawn failure handling and extended input validation. See [command architecture](orbitum/architecture.md#tagged-simulation-commands-and-command-buffer).
 - [x] Dedicated externally triggered thread, semaphore signal, fixed dt, cancellation token and tick counter.
-- [x] Automatic fixed-step requests from a Godot `_Process` accumulator, plus cancellation and worker join from `_ExitTree`.
+- [x] Automatic fixed-step requests from a Godot `_Process` accumulator, plus cancellation and worker join from `_ExitTree` in simulation mode. Current branch startup is temporarily switched to unit tests.
 - [ ] Bounded tick/command handoff, backpressure, capped catch-up and explicit queued-work and failure handling on shutdown. See [thread scheduling](orbitum/architecture.md#externally-clocked-simulation-thread).
 - [x] Fixed-step Velocity Verlet movement without gravity and Godot console output of two test objects (owner-reported run).
 - [x] First visual scene-node synchronization: three cubes moving with distinct velocities on manual ticks (owner-reported).
@@ -40,12 +40,17 @@
 - [ ] Timestamped Orbitum snapshots and interpolation across authoritative simulation steps, including irregular snapshot delivery.
 - [ ] Robust node deregistration and orphaned spawn cleanup.
 - [x] Two-phase page-based parallel work using Parallel.ForEach and Parallel.For.
-- [x] Implement custom Orbitum test runner and assertions. All 20 tests passed in the owner-reported run and the standalone .NET 8 review run.
+- [x] Implement custom Orbitum test runner and assertions, with separate unit/benchmark filters. Historical 20-test suite passed in December 4 review; the December 14 owner reports all functional tests and 3/3 benchmarks passed.
 - [x] Validate analytic motion and unique output records for 1,000 and 100,000 objects.
 - [x] Establish Dynamic-only performance baseline: 1.241 ms/tick for 100,000 objects, 100 measured ticks after 50 warmup ticks. See [performance history](orbitum/performance.md).
 - [x] Record owner-reported dense scaling and page-size experiments for 1,000,000 objects.
 - [ ] Benchmark fixed rates (20, 30, 60, 120 TPS candidates) and overload behavior.
-- [ ] Permanently Keplerian celestial sources (no Dynamic fallback), parent hierarchy, immutable endpoint snapshots and dominant-source gravitational integration.
+- [x] Parent-only stable ID hierarchy, ordinary-ancestor motion inheritance, planet-motion filtering and explicit reparenting.
+- [x] Same-tick deleted-parent chain repair, including contiguous and separated gaps, and pre-tick cache snapshots for isolated velocity corrections.
+- [x] 19 parenting regression tests and regular-depth/deletion benchmarks; owner-reported pass. See [parenting architecture](orbitum/architecture.md#implemented-parenting-and-hierarchy-repair) and [December 14 results](orbitum/performance.md#parenting-and-deletion-benchmarks--2026-12-14).
+- [ ] Enforce acyclic parent links and add parenting commands at the authoritative boundary.
+- [ ] Guard against consecutive deletion ticks by deferring deletion batches through a complete deletion-free tick (proposed workaround); investigate a root-cause cache fix later. Currently unsupported, not automatically enforced.
+- [ ] Permanently Keplerian celestial sources (no Dynamic fallback), immutable endpoint snapshots and dominant-source gravitational integration.
 - [x] Dynamic movement integrator with endpoint acceleration evaluations and tick-local acceleration reset.
 - [ ] Gravity evaluation, optional acceleration cache, rotation integration and numerical error tolerances.
 - [ ] Keplerian Mode: orbital conversion and epoch-based propagation; circular/equatorial handling and explicit unsupported trajectory policy.
@@ -59,7 +64,8 @@
 
 ## M3 — Local vertical slice
 - [x] First controllable spaceship prototype with world-space acceleration in the XZ plane and inertial movement (owner-reported).
-- [ ] Ship-relative thrust, rotation controls, a gameplay camera, a station and a playable local scenario.
+- [x] Add a Camera3D child to the ship scene instance (source-level; gameplay not rerun).
+- [ ] Ship-relative thrust, rotation controls, a station and a playable local scenario.
 - [ ] Local collision handoff between Godot and Orbitum; avoid competing state authorities.
 - [ ] Basic docking and a meaningful short gameplay loop.
 - [ ] Save/load, ID preservation and basic simulation tests.

@@ -31,3 +31,9 @@ The first controllable spaceship extends the GDScript `OrbitumNode` base class a
 This is the first reported complete bidirectional gameplay loop: input → command → simulation → snapshot → rendered movement. Releasing thrust leaves inertial motion rather than directly setting the ship's position.
 
 The prototype uses world-axis translation. Rotational controls, ship-relative thrust, gravity, docking and the full local vertical slice remain open. The December 4 review checked the integration in source. See the [review checkpoint](ai-documentation-workflow.md#review-checkpoint).
+
+## 2026-12-14 — Parenting and same-tick hierarchy repair
+
+Orbitum now supports parent-only ID chains, ordinary-parent motion inheritance with planet filtering, explicit reparenting to higher ancestors, and automatic repair of deleted links. Immutable pre-tick cache snapshots isolate each leading deletion gap, avoiding double-counted velocity in separated gaps. The owner reported all functional tests passed, including the three previously failing regressions, and supplied a successful 3/3 benchmark log. At 100,000 objects with chain length 10, average tick time was 3.647 ms; 15,000 separated deletions plus the repair tick averaged 4.299 ms. See [parenting architecture](orbitum/architecture.md#implemented-parenting-and-hierarchy-repair) and [benchmark results](orbitum/performance.md#parenting-and-deletion-benchmarks--2026-12-14).
+
+This completes the current parenting feature scope, not the full physics milestone. Cycles and deletions in adjacent simulation ticks remain unsupported; an intervening deletion-free tick is mandatory. A future deferred-deletion guard is proposed but not implemented. Gravity, rotation and Keplerian propagation remain open. The branch now targets Godot SDK 4.8.0/.NET 10 and has a ship camera in source; startup is temporarily set to unit tests. No independent execution was performed for this documentation update.

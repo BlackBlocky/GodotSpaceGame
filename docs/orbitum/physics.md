@@ -114,6 +114,10 @@ With future gravity, an optional cache could reuse the previous a1 while endpoin
 
 The prototype uses a fixed dt of 1/60 s. Godot rendering cadence can affect when requests arrive. The integration step size remains fixed under overload. The production rate remains open. See [thread scheduling and snapshots](architecture.md#externally-clocked-simulation-thread). Choose dt from convergence tests, shortest expected orbital timescales and close-approach requirements. Smaller steps improve accuracy and increase cost. Limit warp or substep active motion.
 
+### Implemented parenting versus future orbital physics
+
+The Dynamic prototype now supports parent-only motion inheritance and hierarchy repair. Absolute positions receive the sum of ordinary ancestors' staged position deltas; the stored velocity is a local contribution, not necessarily the effective world velocity. Planet flags exclude those ancestors' motion from this inheritance but do not stop traversal. Planet flags do not yet imply gravitational attraction or analytic orbit propagation. The current attachment operation resets ordinary-parent local velocity; preserving world velocity on attachment remains an API design option. See [parenting semantics and limits](architecture.md#implemented-parenting-and-hierarchy-repair). The documented deletion-free settling tick and acyclic hierarchy requirements also apply here. Rotation propagation, orbital reference-frame transforms and gravitational endpoint evaluation remain planned.
+
 ## 5. Keplerian Mode — orbital elements
 
 A conic with known μ, reference frame and epoch is described by six independent quantities:
@@ -199,7 +203,7 @@ Analytic propagation means an exact solution of the chosen two-body differential
 
 ## 6. Integration with Orbitum and Godot
 
-Existing SpaceObject is an unmanaged struct in 128-slot pages; it currently has Position, Velocity, Rotation, Mass, RelativePosition and identity/validity, plus tick-local Acceleration and private NextPosition/NextVelocity staging fields, but no orbit data. Keep the storage design, stable ulong IDs, and no direct Godot dependency. Candidate mode-specific unmanaged records, not class references inside SpaceObject:
+Existing SpaceObject is an unmanaged struct in 128-slot pages; it currently has Position, Velocity, Rotation, Mass, RelativePosition and identity/validity, plus tick-local Acceleration and public NextPosition/NextVelocity staging fields, parent IDs, planet flags, motion deltas and pre-tick inherited-velocity caches, but no orbit data. Keep the storage design, stable ulong IDs, and no direct Godot dependency. Candidate mode-specific unmanaged records, not class references inside SpaceObject:
 
 ~~~csharp
 enum SimulationMode { Dynamic, Keplerian }
@@ -209,7 +213,7 @@ bool TryEnterKeplerian(ulong objectId, double time);
 void EnterDynamic(ulong objectId, double time);
 ~~~
 
-Candidate fields: mode discriminator, parent ID, state epoch, last external disturbance time, dynamic acceleration cache, and a mode-specific payload or index into a separately managed unmanaged pool. Measure actual struct size and locality before choosing inline storage versus separate pools. Preserve IDs through transitions and avoid exposing stale refs; do not add managed references to ArrayPage<T> where T : unmanaged. A query for a Dynamic object returns its state at the published tick (or defined interpolation/prediction), not arbitrary exact past/future state; Keplerian objects support analytical arbitrary-time evaluation within the validity interval of their trajectory. Queries must not mutate canonical state.
+Candidate fields: mode discriminator, state epoch, last external disturbance time, dynamic acceleration cache, and a mode-specific payload or index into a separately managed unmanaged pool. Measure actual struct size and locality before choosing inline storage versus separate pools. Preserve IDs through transitions and avoid exposing stale refs; do not add managed references to ArrayPage<T> where T : unmanaged. A query for a Dynamic object returns its state at the published tick (or defined interpolation/prediction), not arbitrary exact past/future state; Keplerian objects support analytical arbitrary-time evaluation within the validity interval of their trajectory. Queries must not mutate canonical state.
 
 The planned hybrid tick extends the current command, integration and publication phases. The owner drains commands, determines interactions, evaluates the celestial hierarchy at both step endpoints and prepares immutable force snapshots. Page workers independently integrate assigned Dynamic objects. The owner joins workers, completes ordinary-object transitions and events, updates any spatial index and publishes consistent state. Celestial objects stay Keplerian by design and use time-consistent parent states in a cycle-free hierarchy. Handle lifecycle, reparenting and changes to mass or μ at explicit boundaries. Preserve stable IDs across mode transitions.
 

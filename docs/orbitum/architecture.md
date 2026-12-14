@@ -41,7 +41,7 @@ Both the 2026-12-03 owner-reported run and the 2026-12-04 standalone .NET 8 run 
 | Mass | double | Physical mass |
 | RelativePosition | Vector3df | Three floats; computed from double position minus origin |
 | Acceleration | Vector3d | Tick-local external acceleration; reset after calculation |
-| NextPosition, NextVelocity | Vector3d | Private staging fields for two-phase integration |
+| NextPosition, NextVelocity | Vector3d | Public staging fields for two-phase integration |
 
 The current constructor does not set validity; the allocator sets it explicitly. A new array contains default structs, with validity false. Invalidated slots can retain old IDs and physical data until reused: validity is **not** inferred from ID. Rotation integration is not implemented. Relative-position conversion is implemented; the current origin is Vector3d.Zero. The exact struct size should be measured using Unsafe.SizeOf rather than assumed.
 
@@ -171,7 +171,7 @@ Commands are a future foundation for replay and network inputs. Serialize explic
 
 ## Externally clocked simulation thread
 
-The host drives a dedicated Orbitum thread. `SpaceEngine._EnterTree()` starts the worker, which blocks on `SemaphoreSlim(0)` with cancellation. The scheduler uses a `_Process` accumulator and can issue multiple fixed 1/60 s requests in one Godot frame. It invokes registered nodes' `_orbitum_update(dt)` callbacks before each request. `_PhysicsProcess` reads completed output independently.
+In simulation mode the host drives a dedicated Orbitum thread. The current branch has a hardcoded unit-test startup toggle instead. When simulation mode is selected, `SpaceEngine._EnterTree()` starts the worker, which blocks on `SemaphoreSlim(0)` with cancellation. The scheduler uses a `_Process` accumulator and can issue multiple fixed 1/60 s requests in one Godot frame. It invokes registered nodes' `_orbitum_update(dt)` callbacks before each request. `_PhysicsProcess` reads completed output independently.
 
 Core serializes command processing and ticks with `simulationLock`. Page workers join before publication. Godot cancels and joins the worker on tree exit. The semaphore has no practical backlog bound, the accumulator has no catch-up cap, and cancellation offers no explicit policy for already queued requests. The following diagram shows the proposed bounded handoff. A headless host, test harness or independent scheduler could use the same host boundary.
 
@@ -231,14 +231,14 @@ Test empty batches, ordered bursts, rejected submissions, buffer lifetime, same-
 
 ## Implemented: fixed-step parallel simulation
 
-At the configured 60 TPS, DoTick derives t = PassedTicks * dt and runs two synchronous page-parallel passes. Both skip null/empty pages and invalid slots. The first uses Parallel.ForEach to call DynamicPhysicsStep_CalcNext(dt, t), storing NextPosition and NextVelocity and clearing external acceleration. The second uses indexed Parallel.For to apply both staged values, calculate relative float coordinates (currently zero origin), and write SpaceObjectOutput values into the corresponding page bucket. The return from each parallel loop is a synchronization barrier. The owner publishes outputs and increments PassedTicks.
+At the configured 60 TPS, DoTick derives t = PassedTicks * dt and runs two synchronous page-parallel passes. Both skip null/empty pages and invalid slots. The first uses Parallel.ForEach to detach previously invalid links, snapshot parent-velocity caches, repair direct links and call DynamicPhysicsStep_CalcNext(dt, t), storing immutable phase-two inputs and clearing external acceleration. The second uses indexed Parallel.For to traverse repaired parent chains, compute local velocity corrections and apply staged values, calculate relative float coordinates (currently zero origin), and write SpaceObjectOutput values into the corresponding page bucket. The return from each parallel loop is a synchronization barrier. The owner publishes outputs and increments PassedTicks.
 
 ~~~mermaid
 flowchart TD
-    A["Drain commands under simulationLock"] --> B["Parallel.ForEach: calculate next position and velocity"]
+    A["Drain commands under simulationLock"] --> B["Parallel.ForEach: repair direct links, snapshot caches, calculate next state"]
     B --> C["All calculation workers complete"]
     C --> D["Grow exclusive Next output buffer if needed"]
-    D --> E["Parallel.For: apply state, calculate relative position, fill page buckets"]
+    D --> E["Parallel.For: collect parent deltas, correct velocity, apply state and fill buckets"]
     E --> F["All output workers complete"]
     F --> G["Publish completed buffer; clear new write buffer"]
     G --> H["Increment tick counter"]
@@ -292,9 +292,47 @@ This is the first end-to-end command-to-motion-to-Godot-output milestone, not pr
 
 Sequential tests now cover sparse pages, page growth/reuse, snapshot lifetime and skipped publications. Concurrent slow-reader stress and sequential/parallel equivalence remain open. With p retained bucket slots and k valid objects, consumer traversal is O(p + k). Benchmark tick latency, GC and lock hold time.
 
+## Implemented: parenting and hierarchy repair
+
+Source: [SpaceObject.cs](../../src/Orbitum/Simulation/SpaceObject.cs), [Simulation.cs](../../src/Orbitum/Simulation/Simulation.cs), [ArrayPage.cs](../../src/Orbitum/Simulation/ArrayPage.cs).
+
+### Data and motion semantics
+
+- A SpaceObject stores a single stable `parentId` (0 means none), `isPlanet`, `isParentPlanet`, `parentIsInvalid` and `parentTreeWasChanged`. No child lists or managed references are stored in the struct. Ancestors are resolved by ID, not recycled slot index.
+- Positions remain absolute double-precision coordinates. Each object integrates its own stored Velocity; phase two adds the position deltas of all ordinary ancestors. Planet ancestors contribute no motion delta or velocity to descendants, but traversal continues through them to ordinary ancestors above. `isPlanet` is currently a motion-filter flag, not an implemented Keplerian mode or gravity source.
+- `SetParent` currently resets Velocity to zero when attaching to an ordinary parent and leaves it unchanged for a planet parent. The parentVelocity argument is currently unused. Keep-global-velocity and match-parent-velocity modes are a future API idea, not implemented.
+- Explicit `RemoveParent` reconnects to a valid removed parent's higher parent when one exists, preserving the child's own velocity and adding only the skipped ordinary parent's velocity. Skipped planets contribute zero. When there is no valid higher parent, it detaches and adds the cached inherited velocity. Cache/flag settlement occurs through the tick pipeline; do not assume immediate cache consistency for chains of direct mutations. A mismatched valid parent ID is logged and rejected.
+- `SafedParentVelocity` holds the inherited ordinary-ancestor velocity (subject to the repair-tick limitation below). `PreTickSafedParentVelocity` is its phase-one snapshot. `PreTickVelocity`, `NextVelocity`, `PositionDelta` and `RotationDelta` are staged inputs; `NextVelcoityParentFix` is a local correction consumed and cleared by Apply. Rotation deltas are placeholders; rotational inheritance and rotational physics are not implemented.
+
+### Two-phase deletion repair
+
+Deletion removes the ID from the live lookup, recycles the slot and records its former parent ID in `deletedObjectIdToParentId` until the end of the next tick. The dictionary records links, not deleted velocities. The owner must finish storage/hierarchy mutations outside the parallel passes.
+
+1. Phase one handles previously invalid parents, resets repair flags, snapshots inherited velocity caches, follows deleted-ID links recursively to the first surviving ancestor (if any), and updates the direct parent/planet flag. If no ancestor survives, it marks the link invalid; the next tick detaches it. It then calculates local Verlet staging and deltas.
+2. After the barrier, phase two traverses the repaired live chain, skipping planet motion, accumulating pre-tick and next velocities and filling a reusable delta list owned by the current page worker. It never needs a child list or a parent-before-child worker order.
+3. For a successfully repaired direct link, isolate only its leading gap: restored velocity = target.PreTickSafedParentVelocity - newParent.PreTickSafedParentVelocity - newParent.PreTickVelocity (omit the last term for a planet). This uses immutable snapshots rather than another worker's updated cache. Apply adds this local correction to NextVelocity once and resets it.
+4. The inherited cache uses the sum of remaining next velocities on ordinary ticks. For a directly repaired or invalid link, it temporarily preserves the extracted loss (old cached inherited velocity minus the remaining pre-tick ancestor velocities). The repair tick's position uses surviving deltas, not the removed ancestors' deltas. The next settled tick uses the corrected local velocities. After the workers finish, the deleted-ID map is cleared and output is published.
+
+Example: A -> B -> C -> D -> E -> F, local velocities 1 through 6. Delete B and D in one batch. A -> C -> E -> F remains; A absorbs 2, C absorbs 4. A's corrected effective velocity is 3 + 7 + 5 + 6 = 21, not 25. The regression test expects A at x=36 on the repair tick and x=57, 78, 99 on subsequent ticks (dt=1 s).
+
+### Complexity and ownership
+
+With N valid objects and maximum ancestor depth H, ordinary traversal costs O(N + sum of depths) = O(N(H+1)) worst case, in addition to retained page scanning/output work. For N objects in equal chains of length L, ancestor visits total N(L-1)/2; at fixed N this grows linearly with L, while a single growing chain has quadratic traversal cost. ID lookups are expected O(1); repair walks the deleted links for each affected direct child. The local gap correction itself uses one surviving-parent lookup and constant arithmetic. Page-local lists reuse capacity (initial capacity 4), and the deleted-ID map scales with the batch. No global topological sort or child adjacency structure is required.
+
+### Known limitations and caller contract
+
+- **Parent deletions in consecutive simulation ticks are unsupported.** Stale inherited-velocity caches can yield incorrect motion if another parent is deleted before a settling tick. Multiple deletions within one tick (including separate or contiguous gaps) are supported. Require at least one complete deletion-free simulation tick between ticks containing parent deletions. Example: delete at tick 10, settle at tick 11, delete again at tick 12. This is a caller contract, not enforced in source.
+- **Proposed workaround (not implemented):** at the authoritative command/lifecycle boundary, track whether the preceding tick processed parent deletions. If so, queue new deletion requests instead of removing the objects; process the pending batch after one complete deletion-free tick. A conservative first implementation may gate all object removals rather than determine which have descendants. Preserve command ordering/lifetime semantics, define what happens to later commands targeting pending objects, and test continuous requests and batch repair. At 60 TPS the minimum deferral is one tick (~16.7 ms); this mitigates the cache issue, not its root cause.
+- **Cycles are unsupported.** Callers must ensure acyclic links; traversal may fail to terminate and grow delta lists, and recursive deleted-link repair is not cycle-safe. Cycle prevention at assignment and defensive traversal limits remain open.
+- Parent APIs are not thread-safe or safe during tick traversal. Keep IDs, pages and links stable while workers run. Parent mutation commands, stronger immediate cache invariants, arbitrary mutation sequencing, concurrency stress tests, rotation, gravity and Keplerian motion remain open.
+
+### Validation
+
+[ParentingTests.cs](../../src/Orbitum/Test/ParentingTests.cs) contains 19 functional tests for unparented/shared/branched motion, switching parents, acceleration, deleted roots, direct and indirect repairs, pre-tick vs next velocity, contiguous/separated gaps, orphan cleanup, shared parents, recycled slots, settled repeated deletions, explicit reparenting and planet links. The owner reports all functional tests passed on December 14, including the three previous regressions (nested reparenting, planet removal preserving the higher parent, and separated gaps). The planet test now explicitly expects the surviving grandparent, not full detachment. All three benchmark tests also passed in the supplied run. See [performance history](performance.md#parenting-and-deletion-benchmarks--2026-12-14). No independent build or test run was performed for this update.
+
 ## Planned: gravity, coordinates and integration
 
-Start with a dominant gravitational source per object, with stable append-only celestial sources where practical; avoid naive all-pairs gravity. **Design decision (2026-12-03): every celestial body (star, planet, moon and other designated gravitational source) is permanently Keplerian and can never enter Dynamic Mode.** A parentless root uses a prescribed reference state rather than a fictitious Kepler orbit. Ordinary SpaceObjects do not contribute gravity to celestial bodies. Stable parent IDs can represent relationships, with explicit detach/reparent behavior on deletion. This is a target design, not a claim that the celestial hierarchy or gravity implementation exists.
+Start with a dominant gravitational source per object, with stable append-only celestial sources where practical; avoid naive all-pairs gravity. **Design decision (2026-12-03): every celestial body (star, planet, moon and other designated gravitational source) is permanently Keplerian and can never enter Dynamic Mode.** A parentless root uses a prescribed reference state rather than a fictitious Kepler orbit. Ordinary SpaceObjects do not contribute gravity to celestial bodies. Stable parent IDs and explicit detach/reparent behavior are now implemented for the current Dynamic prototype. The celestial hierarchy's actual orbital propagation and gravity remain target design.
 
 The chosen planned physics architecture is hybrid: Dynamic Mode uses fixed-step Velocity Verlet for active motion; Keplerian Mode evaluates unperturbed orbital trajectories from a reference epoch without per-tick integration. Only ordinary SpaceObjects transition on external disturbances or local interactions, with a configurable quiet interval (initial proposal: ten simulation seconds). Celestial bodies are excluded from these transitions; reject dynamic activation and incompatible motion commands targeting them. Invalid celestial orbits must be rejected or reported, never integrated dynamically. Mode-specific state must remain compatible with the unmanaged object pool. See [physics and orbital simulation](physics.md) for the mathematical specification, state invariants, activation policy and tests.
 

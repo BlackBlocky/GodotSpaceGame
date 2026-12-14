@@ -21,6 +21,8 @@ Thread scheduling design update (2026-11-24): partial review at source head aa0d
 
 Snapshot bucket design update (2026-11-25): partial review at source head 2f4af155de7d39203c00c5843140fc3975554344; compared against the global checkpoint and inspected Core, Simulation, SpaceEngine and relevant architecture/roadmap. Recorded the manual tick prototype, unscheduled cleanup method and planned page-local snapshot buckets. Global checkpoint retained; no build, tests or benchmarks performed.
 
+Parenting feature update (2026-12-14): partial source review at `2fad1683a60145baa24f259c31ff72b1849da29e` (`parentsAndPlanets`). Comparison with the global checkpoint shows 19 commits ahead and zero behind, with the checkpoint as merge base. Reviewed changed parenting implementation, test/benchmark source and runner configuration, Godot startup toggle, scene/configuration changes, and affected documentation. Owner reported all functional tests passed and supplied the final 3/3 benchmark output. No independent build, tests or benchmarks were performed; no full-tree review was completed. Global full-review checkpoint retained. Documented unsupported consecutive deletion ticks and cycles, and a proposed (not implemented) authoritative deletion-deferral guard.
+
 ## Incremental update procedure
 
 1. Resolve the requested branch (default: main) to an immutable head SHA before reading. Read this runbook and existing relevant documentation.

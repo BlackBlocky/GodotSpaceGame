@@ -142,6 +142,83 @@ Each observation is itself a mean of 100 ticks. Min/max and sample standard devi
 
 **Provisional decision:** retain 128 slots/page. It has the lowest mean and median in P02, with a small advantage over 64 and 256. At 14.074 ms/tick it yields approximately 71.05 million updates/s and consumes 84.44% of the 60 TPS wall-clock interval, excluding commands, rendering and future gravity. This is not a universal optimum. Revisit after gravity/Kepler implementation using interleaved runs, fixed build and power settings, per-tick percentiles and single-thread versus parallel comparison.
 
+## Parenting and deletion benchmarks — 2026-12-14
+
+Owner-provided final benchmark log after the separated-gap fix; associated reviewed source: `2fad1683a60145baa24f259c31ff72b1849da29e`. Exact benchmark hardware, OS/runtime version, build configuration and process load for this run were not supplied; project targets .NET 10. These are measured results reported by the owner, not independently reproduced here. All three benchmark tests passed. The owner separately reported the functional suite passed. Historical results above remain unchanged.
+
+### B02 — unparented simulation baseline with parenting-capable objects
+
+Six runs of the existing 100,000-object benchmark (50 warmup ticks, 100 measured ticks per run, 0.1 s simulated dt). Direct DoTick timing includes snapshot creation/publication; acceleration setup and output reads are outside the timed interval.
+
+| Run | Mean ms/tick | Theoretical TPS |
+| ---: | ---: | ---: |
+| 1 | 2.185 | 457.6 |
+| 2 | 2.294 | 435.9 |
+| 3 | 2.187 | 457.3 |
+| 4 | 2.140 | 467.3 |
+| 5 | 2.189 | 456.9 |
+| 6 | 2.091 | 478.2 |
+
+Mean of run means: 2.181 ms/tick (~458.5 theoretical TPS; ~13.1% of a 60 TPS budget). Different environments and workloads prevent attribution of changes from B01 to a single implementation change.
+
+### H01 — regular parenting by chain length
+
+[ParentingBenchmarks.cs](../../src/Orbitum/Test/ParentingBenchmarks.cs): 50 warmup ticks, 100 measured ticks, dt=1/60 s. Direct DoTick timed; snapshot request/count validation outside timer. Allocation is process-wide (includes page workers); GC columns are collection-count deltas across samples. All timings in ms.
+
+| Objects | Chains | Length | Mean depth | Mean | Min | Max | Median | p95 | TPS | 60 TPS budget | KiB/tick | GC 0/1/2 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 50 | 10 | 5 | 2.00 | 0.022 | 0.019 | 0.148 | 0.020 | 0.021 | 45827.4 | 0.1% | 4.01 | 0/0/0 |
+| 1,000 | 100 | 10 | 4.50 | 0.291 | 0.256 | 0.361 | 0.290 | 0.336 | 3442.2 | 1.7% | 7.85 | 0/0/0 |
+| 10,000 | 1,000 | 10 | 4.50 | 0.726 | 0.464 | 2.921 | 0.558 | 1.113 | 1376.9 | 4.4% | 13.88 | 0/0/0 |
+| 100,000 | 100,000 | 1 | 0.00 | 1.738 | 1.474 | 3.042 | 1.711 | 1.997 | 575.4 | 10.4% | 15.85 | 0/0/0 |
+| 100,000 | 50,000 | 2 | 0.50 | 2.054 | 1.747 | 2.788 | 2.021 | 2.364 | 487.0 | 12.3% | 15.78 | 0/0/0 |
+| 100,000 | 20,000 | 5 | 2.00 | 2.582 | 2.270 | 3.472 | 2.558 | 2.910 | 387.3 | 15.5% | 16.53 | 2/2/1 |
+| 100,000 | 10,000 | 10 | 4.50 | 3.647 | 3.317 | 5.089 | 3.617 | 3.979 | 274.2 | 21.9% | 15.95 | 0/0/0 |
+| 100,000 | 2,000 | 50 | 24.50 | 11.034 | 10.016 | 12.316 | 11.054 | 11.556 | 90.6 | 66.2% | 16.44 | 0/0/0 |
+| 100,000 | 1,000 | 100 | 49.50 | 20.294 | 18.698 | 22.026 | 20.246 | 21.526 | 49.3 | 121.8% | 16.66 | 0/0/0 |
+
+~~~mermaid
+xychart-beta
+    title "100,000 objects — mean tick time by chain length"
+    x-axis "Chain length (categorical)" [1, 2, 5, 10, 50, 100]
+    y-axis "ms / tick" 0 --> 24
+    line [1.738, 2.054, 2.582, 3.647, 11.034, 20.294]
+    line [16.667, 16.667, 16.667, 16.667, 16.667, 16.667]
+~~~
+
+The second line is the 60 TPS time budget (16.667 ms). Chain length 100 exceeds it; length 50 remains below it in this run. At fixed object count the theoretical total ancestor visits grow linearly with chain length, not quadratically (a single growing chain is quadratic). The prototype's moderate-depth workloads do not justify redesigning the parallel traversal yet. The owner's expected game population is much smaller than the 100,000-object stress workload; do not extrapolate exact gameplay timings.
+
+### H02 — deletion and hierarchy repair
+
+Each scenario: 20 independent simulations, 100,000 initial objects in 10,000 chains of length 10, 5 warmup ticks. Timing separately covers the before tick, direct removal batch (no tick), repair tick, and after-repair tick (after an additional untimed settling tick). The benchmark validates output counts outside the timed ticks.
+
+| Scenario | Removed | Remaining | Before mean / p95 | Removal mean / p95 | Repair mean / p95 | After mean / p95 | Mean removal + repair |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single | 1 | 99,999 | 3.470 / 3.697 | 0.049 / 0.005 | 3.608 / 3.896 | 3.576 / 3.857 | 3.657 |
+| Separated gaps | 15,000 | 85,000 | 3.456 / 3.645 | 1.144 / 1.971 | 3.155 / 3.379 | 3.043 / 3.326 | 4.299 |
+| Contiguous gaps | 15,000 | 85,000 | 3.487 / 3.798 | 0.900 / 1.354 | 3.070 / 3.252 | 3.019 / 3.312 | 3.970 |
+
+| Scenario / phase | Min | Max | Median | KiB/sample |
+| --- | ---: | ---: | ---: | ---: |
+| Single / before | 3.160 | 3.757 | 3.474 | 16.14 |
+| Single / removal | 0.003 | 0.909 | 0.004 | 0.00 |
+| Single / repair | 3.317 | 3.977 | 3.616 | 16.06 |
+| Single / after | 3.271 | 3.883 | 3.624 | 16.07 |
+| Separated / before | 3.208 | 3.998 | 3.430 | 16.19 |
+| Separated / removal | 0.621 | 2.943 | 0.920 | 1159.05 |
+| Separated / repair | 2.892 | 3.419 | 3.149 | 16.21 |
+| Separated / after | 2.753 | 3.377 | 3.031 | 16.01 |
+| Contiguous / before | 3.179 | 3.823 | 3.447 | 16.25 |
+| Contiguous / removal | 0.648 | 1.570 | 0.851 | 1159.05 |
+| Contiguous / repair | 2.801 | 3.284 | 3.075 | 16.18 |
+| Contiguous / after | 2.699 | 3.494 | 3.016 | 16.09 |
+
+No GC collections were reported in these deletion measurements. Mass removal allocates ~1.13 MiB process-wide per batch; steady ticks allocate ~16 KiB. The single removal's average is skewed by the 0.909 ms maximum; its median is 0.004 ms. Combined times are sums of means, not measured percentiles. The mass-removal repair ticks operate on fewer objects and shorter chains (mean depth 3.88 versus 4.50), so they do not isolate repair overhead from the reduced workload.
+
+**Contiguous (logged as Consecutive) means adjacent deleted ancestors within the same batch, not deletion in consecutive simulation ticks.** The latter remains unsupported; see [parenting limitations](architecture.md#known-limitations-and-caller-contract).
+
+All H01/H02 results exclude real gravity, Kepler propagation, rotational physics, rendering, command dispatch, network and game logic. The nominal TPS values are reciprocals of measured means, not delivered runtime rates. Repeat under a controlled build/environment before attributing regressions or claiming production performance.
+
 ## Recording future runs
 
 Append a new row and chart category for each comparable measured run. Record:
