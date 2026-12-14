@@ -1,6 +1,6 @@
 # Godot Space Game
 
-> Early development. Orbitum drives scene-node movement and a controllable ship prototype in Godot. Gravity, orbital propagation and the playable local vertical slice remain planned.
+> Early development. Orbitum implements scene-node movement, a controllable ship prototype and parent-chain motion/repair. Gravity, orbital propagation and the playable local vertical slice remain planned.
 
 A cooperative 3D space sandbox inspired by the idea of exploring a vast, physically coherent universe with friends. The working title is provisional.
 
@@ -28,13 +28,15 @@ Build a playable vertical slice before attempting a complete universe or distrib
 
 ## Technology
 
-The project currently uses Godot.NET.Sdk 4.7.2 and C# with .NET 8 (the project specifies .NET 9 for Android) and nullable reference types enabled. Orbitum lives under `src/Orbitum` and currently shares the Godot project; its core source does not depend on Godot APIs. A small Godot node initializes the Orbitum core and bridges logging. Export targets, standalone library packaging and reproducible build instructions remain open.
+The project currently uses Godot.NET.Sdk 4.8.0 and C# targeting .NET 10 and nullable reference types enabled. Orbitum lives under `src/Orbitum` and currently shares the Godot project; its core source does not depend on Godot APIs. A small Godot node initializes the Orbitum core and bridges logging. Export targets, standalone library packaging and reproducible build instructions remain open.
 
 ## Current development status
 
-Orbitum supports stable IDs, 128-slot pages, recycled indices, ordered tagged commands, two-phase page-parallel Velocity Verlet and triple-buffered presentation output. The Godot autoload automatically requests fixed simulation steps at a nominal 60 TPS and feeds completed transforms to a scene with three test cubes and a ship. WASD and arrow keys queue world-space acceleration for the ship. The main scene has no gameplay camera. Gravity and the origin are fixed at zero. Orbital propagation, periodic page cleanup, timestamped Orbitum interpolation, persistence and multiplayer remain open. See the [architecture and review findings](docs/architecture.md).
+Orbitum supports stable IDs, 128-slot pages, recycled indices, ordered tagged commands, two-phase page-parallel Velocity Verlet and triple-buffered presentation output. The Godot bridge supports automatic fixed simulation steps at 60 TPS and completed transform output to three test cubes and a ship with a child camera. WASD and arrow keys queue world-space acceleration. The current branch's startup toggle runs unit tests instead of starting the simulation worker; normal gameplay requires switching back to simulation mode. Gravity and the origin are fixed at zero. Orbital propagation, periodic page cleanup, timestamped Orbitum interpolation, persistence and multiplayer remain open. See the [architecture and review findings](docs/architecture.md).
 
-All 20 Orbitum tests passed in the December 4 standalone .NET 8 run. The Godot integration was reviewed in source. The owner-reported 100,000-object baseline of 1.241 ms/tick measures direct simulation calls, with timing and workload details in the [performance history](docs/orbitum/performance.md).
+Parent-only ID chains now support ordinary-parent motion inheritance, planet-motion exclusion, reparenting to surviving ancestors and same-tick deletion repair, including separated gaps. All functional tests and all three benchmark tests passed according to the owner's December 14 reports; no independent rerun was performed. At 100,000 objects, chains of length 10 averaged 3.647 ms/tick, and deleting 15,000 separated parents plus the repair tick averaged 4.299 ms. These are direct simulation measurements, not end-to-end frame timings. See [performance history](docs/orbitum/performance.md).
+
+**Known limitations:** cyclic parent relationships are unsupported, and ticks containing parent deletions must be separated by at least one complete deletion-free tick. The proposed deletion deferral guard is not implemented. See [parenting semantics and limitations](docs/orbitum/architecture.md#implemented-parenting-and-hierarchy-repair).
 
 ## License and supporting development
 

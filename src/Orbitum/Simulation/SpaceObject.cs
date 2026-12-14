@@ -2,23 +2,101 @@ namespace Orbitum.Simulation;
 
 using Orbitum;
 using Orbitum.Test;
+using System.Collections.Generic;
 using System.Numerics;
 
 public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, Quaternion rot, double mass)
 {
     public readonly ulong Id = id;
     public bool isValid = false;
+    public bool isPlanet = false;
 
     public Orbitum.Vector3d Position = pos;
-    public Orbitum.Vector3d Velocity = vel;
+    public Orbitum.Vector3d Velocity = vel; // If non-planet parent, Velocity will be set to 0. (leaving set to parten NextVelocity)
     public Orbitum.Vector3d Acceleration = Orbitum.Vector3d.Zero; // Resets after every iteraion to zero
     public Quaternion Rotation = rot;
 
+    // Delta values from after -> current after calling "DynamicPhysicsStep_CalcNext()"
+    public Orbitum.Vector3d PositionDelta = Orbitum.Vector3d.Zero;
+    public Quaternion RotationDelta = Quaternion.Identity;
+
     public double Mass = mass;
 
-    public Orbitum.Vector3df RelativePosition; // Used for godot
+    // TODO: Handle parent destruction velcoity handling
+
+    // Note: Id = 0 is unvalid (no parent). Only set with SetParent() (Expect Tick loop)
+    // Note: Parents that are not a Planet basically ignore physics. (Used e.g. for a player in a ship)
+    public ulong parentId = 0;
+    public bool isParentPlanet = false;
+    public bool parentIsInvalid = false; // Set if invalidtility was found.
+    public bool parentTreeWasChanged = false;
+    public Vector3d SafedParentVelocity = Orbitum.Vector3d.Zero;
+    public Vector3d PreTickSafedParentVelocity = Orbitum.Vector3d.Zero; // Thread safety buffer
+    // (parentIsInvalid is technially thread-unsafe, but in this case atomar (different threads will only write true))
+
+    public Orbitum.Vector3df RelativePosition; // Used for godot. (How far is the object from e.g. the player)
 
 
+    // WARNING: Circular parent relationships are not supported.
+    // Creating a cycle in the parent hierarchy will cause an infinite
+    // loop during parent traversal and may eventually exhaust memory.
+    // The caller is responsible for ensuring an acyclic parent hierarchy.
+    // TODO: Implement cycle prevention when assigning parents.
+
+    // TODO:
+    /*
+    public enum ParentingMode : byte
+    {
+        KeepGlobalVelocity,
+        MatchParentVelocity
+    }
+    */
+
+    // Not thread and not inTick safe!
+    public void SetParent(ulong newParentId, bool isNewParentPlanet, Vector3d parentVelocity)
+    {
+        parentId = newParentId;
+        parentIsInvalid = false;
+        isParentPlanet = isNewParentPlanet;
+
+        // Only relative Velocity on non planets
+        if (!isNewParentPlanet) Velocity = Vector3d.Zero; // Switching to realtive velocity
+    }
+
+    // Not thread safe is parent tranveringing is happend at the same time!
+    public void RemoveParent(ref SpaceObject parentObj, ILogger logger)
+    {
+        if (parentObj.isValid && parentObj.Id != parentId)
+        {
+            logger.Error($"Tried to remove parent with id {parentObj.Id}, but the parent of the object {Id} is {parentId}");
+            return;
+        }
+
+        parentId = 0;
+        parentIsInvalid = false;
+
+        // use SafedParentVelocity if there no higher parents
+        // if there are, use higher parent velocity and reparent to it
+        if (!parentObj.isValid || parentObj.parentId == 0)
+        {
+            Velocity += SafedParentVelocity; // Keep SpaceObject relative velocity
+        }
+        else
+        {
+            Vector3d safedVelocity = Velocity; // Keep own velocity
+
+            if (!isParentPlanet) // if not planet, added parent Velocity
+                safedVelocity += parentObj.Velocity;
+
+            SetParent(
+                parentObj.parentId,
+                parentObj.isParentPlanet,
+                parentObj.Velocity
+            );
+
+            Velocity = safedVelocity;
+        }
+    }
 
     public void UpdateRelativePosition(Vector3d origin) {
         Vector3d relative = Position - origin;
@@ -42,8 +120,15 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
     }
 
 
-    private Orbitum.Vector3d NextPosition;
-    private Orbitum.Vector3d NextVelocity;
+    public Orbitum.Vector3d NextPosition;
+    public Orbitum.Vector3d NextVelocity;
+
+    // Known limitation:
+    // Consecutive parent deletions within adjacent simulation ticks
+    // may cause incorrect inherited velocity due to stale cached data.
+    public Orbitum.Vector3d NextVelcoityParentFix;
+
+    public Orbitum.Vector3d PreTickVelocity { get; private set; } = new();
 
     // Using Velocity Verlet for Dynamic Step. t must be the time BEFORE the tick.
     public void DynamicPhysicsStep_CalcNext(double dt, double t)
@@ -57,14 +142,26 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
 
         // Calc new velocity
         NextVelocity = Velocity + (currentAcc + newAcc) * (0.5 * dt);
+        PreTickVelocity = Velocity;
 
         Acceleration = Vector3d.Zero; // Keep acceleration reset promise
+
+        // Calculate deltas (for parenting)
+        PositionDelta = NextPosition - Position;
+        RotationDelta = Rotation - Rotation; // Rotation physics not implemented yet
     }
 
-    public void DynamicPhysicsStep_Apply()
+    public void DynamicPhysicsStep_Apply(List<(Vector3d positionDelta, Quaternion rotationDelta)> parentsDeltaDataList)
     {
         Position = NextPosition;
-        Velocity = NextVelocity;
+        Velocity = NextVelocity + NextVelcoityParentFix;
+        NextVelcoityParentFix = Vector3d.Zero;
+
+        // Add Parent Deltas, if there is a parent. (And its not a planet)
+        foreach((Vector3d positionDelta, Quaternion rotationDelta) in parentsDeltaDataList) {
+            Position += positionDelta;
+            Rotation += rotationDelta;
+        }
     }
 
     // TODO: Keplerian Mode step
@@ -102,7 +199,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
         ref SpaceObject obj, double dt, double t)
     {
         obj.DynamicPhysicsStep_CalcNext(dt, t);
-        obj.DynamicPhysicsStep_Apply();
+        obj.DynamicPhysicsStep_Apply([]);
     }
 
 
@@ -287,7 +384,7 @@ public struct SpaceObject(ulong id, Orbitum.Vector3d pos, Orbitum.Vector3d vel, 
         Assert.ApproximatelyEqual(Vector3d.Zero, obj.Position);
         Assert.ApproximatelyEqual(new Vector3d(4, 0, 0), obj.Velocity);
 
-        obj.DynamicPhysicsStep_Apply();
+        obj.DynamicPhysicsStep_Apply([]);
 
         Assert.ApproximatelyEqual(new Vector3d(1.25, 0, 0), obj.Position);
         Assert.ApproximatelyEqual(new Vector3d(6, 0, 0), obj.Velocity);
